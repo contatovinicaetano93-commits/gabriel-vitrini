@@ -83,8 +83,8 @@ export async function upsertSalonMetrics(day: string, patch: SalonMetricsPatch) 
   `
 }
 
-// Recalcula só métricas ROM (agendamentos, novos, retornos) — não mexe em revenue/attended/no-show do Avec.
-export async function recomputeSalonMetricsFromRom(day = todayIso()) {
+// Recalcula métricas locais (agendamentos, novos, retornos) — não mexe em revenue/attended/no-show do Avec.
+export async function recomputeLocalSalonMetrics(day = todayIso()) {
   const sql = getSql()
 
   const [apptRows, newRows, returningRows] = await Promise.all([

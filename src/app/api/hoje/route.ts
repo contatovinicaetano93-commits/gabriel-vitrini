@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { ok, err, handleError } from '@/lib/api-response'
 import { requireSession } from '@/lib/auth'
 import { getSql } from '@/lib/db'
-import { getSalonMetrics, recomputeSalonMetricsFromRom } from '@/lib/salon/metrics'
+import { getSalonMetrics, recomputeLocalSalonMetrics } from '@/lib/salon/metrics'
 import { computeSalonIntelligence } from '@/lib/salon/intelligence'
 import { listActionItems } from '@/lib/salon/recommendations'
 import { listUpcomingSchedules } from '@/lib/services'
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     const auth = await requireSession(req)
     if (!auth.ok) return err(auth.message, auth.status)
 
-    await recomputeSalonMetricsFromRom().catch(() => {})
+    await recomputeLocalSalonMetrics().catch(() => {})
 
     const day = todayIso()
     const sql = getSql()

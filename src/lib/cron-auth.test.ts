@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import { isCronAuthorized } from '@/lib/cron-auth'
 
 function req(headers: Record<string, string>) {
-  return new Request('https://rom-club.vercel.app/api/director-report', {
+  return new Request('https://gabriel-vitrini.vercel.app/api/director-report', {
     headers,
   }) as unknown as import('next/server').NextRequest
 }

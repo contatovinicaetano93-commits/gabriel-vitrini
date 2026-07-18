@@ -43,8 +43,6 @@ NOTES.md
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-ROM-IGUATEMI/
-
 # graphify (artefato local de análise)
 graphify-out/
 

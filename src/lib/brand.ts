@@ -1,4 +1,5 @@
-export type RomPanelId = 'brasil' | 'iguatemi' | 'vitrini'
+/** Painel único deste repositório — Gabriel Vitrini (sem multi-unidade ROM). */
+export type RomPanelId = 'vitrini'
 export type RomSeedPreset = RomPanelId
 
 export interface RomBrand {
@@ -15,68 +16,36 @@ export interface RomBrand {
   aiPersonaName: string
 }
 
-const BRANDS: Record<RomPanelId, RomBrand> = {
-  brasil: {
-    panel: 'brasil',
-    displayName: 'ROM CLUB BRASIL',
-    productName: 'ROM CLUB BRASIL',
-    shortMonogram: 'ROM',
-    locationSubtitle: 'BRASIL',
-    tagline: 'Frente de caixa · contatos, KPIs e ações guiadas',
-    hojeTitle: 'Hoje no ROM CLUB BRASIL',
-    dashboardTitle: 'Atendimento do ROM CLUB BRASIL',
-    loginSubtitle: 'Painel, contatos e playbook do ROM CLUB BRASIL.',
-    receptionLabel: 'ROM CLUB BRASIL · Operação',
-    aiPersonaName: 'ROM CLUB BRASIL',
-  },
-  iguatemi: {
-    panel: 'iguatemi',
-    displayName: 'ROM CLUB IGUATEMI',
-    productName: 'ROM CLUB BRASIL',
-    shortMonogram: 'ROM',
-    locationSubtitle: 'IGUATEMI',
-    tagline: 'Unidade Iguatemi · playbook, contatos e KPIs',
-    hojeTitle: 'Hoje no ROM CLUB IGUATEMI',
-    dashboardTitle: 'Atendimento do ROM CLUB IGUATEMI',
-    loginSubtitle: 'Painel da unidade Iguatemi do ROM CLUB BRASIL.',
-    receptionLabel: 'ROM CLUB IGUATEMI · Operação',
-    aiPersonaName: 'ROM CLUB IGUATEMI',
-  },
-  vitrini: {
-    panel: 'vitrini',
-    displayName: 'GABRIEL VITRINI',
-    productName: 'GABRIEL VITRINI',
-    shortMonogram: 'GV',
-    locationSubtitle: 'CIDADE A DEFINIR',
-    tagline: 'Atendimento, contatos e gestão do salão',
-    hojeTitle: 'Hoje no GABRIEL VITRINI',
-    dashboardTitle: 'Atendimento do GABRIEL VITRINI',
-    loginSubtitle: 'Operação, relacionamento e gestão em um só lugar.',
-    receptionLabel: 'GABRIEL VITRINI · Recepção',
-    aiPersonaName: 'Assistente Vitrini',
-  },
+const VITRINI_BRAND: RomBrand = {
+  panel: 'vitrini',
+  displayName: 'GABRIEL VITRINI',
+  productName: 'GABRIEL VITRINI',
+  shortMonogram: 'GV',
+  locationSubtitle: 'CIDADE A DEFINIR',
+  tagline: 'Atendimento, contatos e gestão do salão',
+  hojeTitle: 'Hoje no GABRIEL VITRINI',
+  dashboardTitle: 'Atendimento do GABRIEL VITRINI',
+  loginSubtitle: 'Operação, relacionamento e gestão em um só lugar.',
+  receptionLabel: 'GABRIEL VITRINI · Recepção',
+  aiPersonaName: 'Assistente Vitrini',
 }
 
-export function parseRomPanelId(value: string | undefined | null): RomPanelId {
-  const v = value?.toLowerCase()
-  if (v === 'brasil') return 'brasil'
-  if (v === 'iguatemi' || v === 'iguatuemi') return 'iguatemi'
-  if (v === 'vitrini' || v === 'gabriel-vitrini') return 'vitrini'
+/** Aceita só vitrini; qualquer outro valor cai no único painel deste repo. */
+export function parseRomPanelId(_value?: string | null): RomPanelId {
   return 'vitrini'
 }
 
-/** Painel ativo — `ROM_PANEL` no servidor, `NEXT_PUBLIC_ROM_PANEL` no cliente. */
+/** Painel ativo — sempre vitrini neste projeto. */
 export function getRomPanelId(): RomPanelId {
-  const fromServer = typeof window === 'undefined' ? process.env.ROM_PANEL : undefined
-  return parseRomPanelId(fromServer ?? process.env.NEXT_PUBLIC_ROM_PANEL)
+  return 'vitrini'
 }
 
-export function getBrand(panel?: RomPanelId): RomBrand {
-  return BRANDS[panel ?? getRomPanelId()]
+export function getBrand(_panel?: RomPanelId): RomBrand {
+  return VITRINI_BRAND
 }
 
 export function getDefaultSeedPreset(): RomSeedPreset {
-  return parseSeedPreset(process.env.ROM_SEED_PRESET) ?? getRomPanelId()
+  return parseSeedPreset(process.env.ROM_SEED_PRESET) ?? 'vitrini'
 }
 
 /** ID da unidade no Avec (quando configurado) — escopa o sync pra não misturar unidades. */
@@ -92,8 +61,6 @@ export function avecSiteParam(): string {
 export function parseSeedPreset(value: string | undefined | null): RomSeedPreset | null {
   if (!value) return null
   const v = value.toLowerCase()
-  if (v === 'brasil') return 'brasil'
-  if (v === 'iguatemi' || v === 'iguatuemi') return 'iguatemi'
   if (v === 'vitrini' || v === 'gabriel-vitrini') return 'vitrini'
   return null
 }

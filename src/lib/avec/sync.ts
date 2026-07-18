@@ -34,7 +34,7 @@ import {
 import { getDailyReports, resolveReportId } from '@/lib/avec/registry'
 import { saveReportSnapshot } from '@/lib/avec/snapshots'
 import { getDeploymentContext } from '@/lib/deployment'
-import { recomputeSalonMetricsFromRom, upsertSalonMetrics } from '@/lib/salon/metrics'
+import { recomputeLocalSalonMetrics, upsertSalonMetrics } from '@/lib/salon/metrics'
 import { todayIso, toSalonDateIso } from '@/lib/salon/format'
 import { syncP1Kpis } from '@/lib/avec/sync-p1'
 import { syncP2Kpis } from '@/lib/avec/sync-p2'
@@ -450,7 +450,7 @@ async function runAvecSyncUnlocked(mode: AvecSyncMode): Promise<AvecSyncRun> {
         }
       }
     }
-    await recomputeSalonMetricsFromRom()
+    await recomputeLocalSalonMetrics()
 
     const status: AvecSyncRun['status'] =
       stats.errors.length > 0 && stats.clients_upserted + stats.appointments_synced === 0

@@ -1,5 +1,5 @@
 import { isAvecConfigured } from '@/lib/avec/client'
-import { recomputeSalonMetricsFromRom } from '@/lib/salon/metrics'
+import { recomputeLocalSalonMetrics } from '@/lib/salon/metrics'
 
 /** Eventos que disparam pull Avec fast (agenda/caixa do dia). */
 const FAST_EVENTS = new Set([
@@ -37,15 +37,15 @@ async function postSync(mode: 'fast' | 'full', baseUrl: string) {
 }
 
 /**
- * Efeitos pós-webhook Avec — tempo real nas duas unidades (cada deploy Vercel
- * dispara sync só do seu Neon/token).
+ * Efeitos pós-webhook Avec — tempo real nesta instância Vercel
+ * (dispara sync só do Neon/token do Gabriel Vitrini).
  *
- * 1. Recompute local imediato (salon_daily_metrics a partir do ROM)
+ * 1. Recompute local imediato (salon_daily_metrics)
  * 2. Fast sync em background (agenda/atendidos/receita do dia)
  * 3. Full sync em background após atendimento/cancelamento (P1/P2/P3)
  */
 export async function runAvecWebhookSideEffects(event: string) {
-  await recomputeSalonMetricsFromRom().catch(() => {})
+  await recomputeLocalSalonMetrics().catch(() => {})
 
   if (!isAvecConfigured()) return
 

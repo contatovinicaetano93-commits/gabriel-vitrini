@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('brand', () => {
-  it('Vitrini é o painel padrão', () => {
+  it('sempre retorna Gabriel Vitrini', () => {
     delete process.env.ROM_PANEL
     const brand = getBrand()
     expect(brand.panel).toBe('vitrini')
@@ -21,29 +21,25 @@ describe('brand', () => {
     expect(brand.productName).toBe('GABRIEL VITRINI')
   })
 
-  it('iguatemi tem branding próprio', () => {
-    const brand = getBrand('iguatemi')
-    expect(brand.displayName).toBe('ROM CLUB IGUATEMI')
-    expect(brand.productName).toBe('ROM CLUB BRASIL')
-    expect(brand.locationSubtitle).toBe('IGUATEMI')
-  })
-
-  it('parseia painel e seed', () => {
-    expect(parseRomPanelId('iguatemi')).toBe('iguatemi')
-    expect(parseRomPanelId('iguatuemi')).toBe('iguatemi')
-    expect(parseRomPanelId('BRASIL')).toBe('brasil')
+  it('ignora valores de painéis ROM antigos', () => {
+    expect(parseRomPanelId('iguatemi')).toBe('vitrini')
+    expect(parseRomPanelId('BRASIL')).toBe('vitrini')
     expect(parseRomPanelId('gabriel-vitrini')).toBe('vitrini')
-    expect(parseSeedPreset('iguatemi')).toBe('iguatemi')
+    expect(parseSeedPreset('iguatemi')).toBeNull()
+    expect(parseSeedPreset('brasil')).toBeNull()
     expect(parseSeedPreset('vitrini')).toBe('vitrini')
-    expect(parseSeedPreset('outro')).toBeNull()
+    expect(getBrand('vitrini').displayName).toBe('GABRIEL VITRINI')
   })
 
-  it('usa painel ativo quando seed padrão não é definido', () => {
-    process.env.ROM_PANEL = 'iguatemi'
+  it('seed padrão é sempre vitrini neste repo', () => {
+    process.env.ROM_PANEL = 'brasil'
     delete process.env.ROM_SEED_PRESET
-    expect(getDefaultSeedPreset()).toBe('iguatemi')
+    expect(getDefaultSeedPreset()).toBe('vitrini')
 
-    process.env.ROM_SEED_PRESET = 'outro'
-    expect(getDefaultSeedPreset()).toBe('iguatemi')
+    process.env.ROM_SEED_PRESET = 'iguatemi'
+    expect(getDefaultSeedPreset()).toBe('vitrini')
+
+    process.env.ROM_SEED_PRESET = 'vitrini'
+    expect(getDefaultSeedPreset()).toBe('vitrini')
   })
 })

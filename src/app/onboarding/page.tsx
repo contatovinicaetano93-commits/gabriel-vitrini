@@ -373,7 +373,7 @@ function AddVideoSheet({
               onChange={(e) => setTitle(e.target.value)}
               required
               autoFocus
-              placeholder="Ex.: Como marcar um atendimento no Cérebro"
+              placeholder="Ex.: Como marcar um atendimento no painel"
               className="w-full rounded-xl border border-border bg-surface px-4 py-3 text-base outline-none focus:border-gold"
             />
           </label>

@@ -37,7 +37,6 @@
     "**/*.mts"
   ],
   "exclude": [
-    "ROM-IGUATEMI",
     "_wip",
     "academy",
     "concept",

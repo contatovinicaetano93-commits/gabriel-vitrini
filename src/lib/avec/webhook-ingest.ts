@@ -90,7 +90,7 @@ export type NormalizedAvecWebhook = {
   status?: 'novo' | 'em_atendimento' | 'agendado' | 'convertido' | 'perdido'
 }
 
-/** Normaliza payloads Avec / Zapier / Make / bridge manual para o formato ROM. */
+/** Normaliza payloads Avec / Zapier / Make / bridge manual para o formato interno. */
 export function normalizeAvecWebhookBody(raw: unknown): NormalizedAvecWebhook {
   const body = asRecord(raw) ?? {}
   const data = asRecord(body.data) ?? asRecord(body.payload) ?? body
