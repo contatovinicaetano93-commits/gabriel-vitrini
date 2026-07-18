@@ -18,9 +18,7 @@ function assertSafeDbFileName(fileName) {
 }
 
 const cwd = join(dirname(fileURLToPath(import.meta.url)), '..')
-const panel = (process.env.ROM_PANEL || process.env.NEXT_PUBLIC_ROM_PANEL || 'vitrini')
-  .toLowerCase()
-  .replace('iguatuemi', 'iguatemi')
+const panel = 'vitrini'
 const databaseUrl = process.env.DATABASE_URL
 
 if (!databaseUrl) {

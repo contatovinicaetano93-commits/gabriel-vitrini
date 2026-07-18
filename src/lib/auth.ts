@@ -1,10 +1,9 @@
 import type { NextRequest } from 'next/server'
-import { getRomPanelId, type RomPanelId } from '@/lib/brand'
 import { isProduction } from '@/lib/env'
 
-export const AUTH_COOKIE = 'rom_session'
+export const AUTH_COOKIE = 'gv_session'
 
-/** Senha padrão compartilhada por todas as roles (override via env). */
+/** Senha padrão compartilhada por todas as roles (override via env desativado). */
 export const DEFAULT_SHARED_PASSWORD = 'Senha@123'
 
 export type AuthRole = 'admin' | 'staff' | 'financeiro' | 'estoque'
@@ -25,31 +24,11 @@ interface Account {
   role: AuthRole
 }
 
-type DefaultUsers = Record<AuthRole, string>
-
-const DEFAULT_USERS_BY_PANEL: Record<RomPanelId, DefaultUsers> = {
-  vitrini: {
-    admin: 'ADMIN-VITRINI',
-    staff: 'EQUIPE-VITRINI',
-    financeiro: 'FINANCEIRO-VITRINI',
-    estoque: 'ESTOQUE-VITRINI',
-  },
-  brasil: {
-    admin: 'ADMIN-BRASIL',
-    staff: 'FUNC-BRASIL',
-    financeiro: 'FINANCEIRO-BRASIL',
-    estoque: 'ESTOQUE-BRASIL',
-  },
-  iguatemi: {
-    admin: 'admin',
-    staff: 'EQUIPE-IGUATEMI',
-    financeiro: 'FINANCEIRO-IGUATEMI',
-    estoque: 'ESTOQUE-IGUATEMI',
-  },
-}
-
-function defaultUsers(): DefaultUsers {
-  return DEFAULT_USERS_BY_PANEL[getRomPanelId()]
+const DEFAULT_USERS: Record<AuthRole, string> = {
+  admin: 'ADMIN-VITRINI',
+  staff: 'EQUIPE-VITRINI',
+  financeiro: 'FINANCEIRO-VITRINI',
+  estoque: 'ESTOQUE-VITRINI',
 }
 
 function timingSafeEqual(a: string, b: string) {
@@ -68,7 +47,7 @@ function usernamesMatch(a: string, b: string) {
 }
 
 export function getAdminUser() {
-  return (process.env.ROM_ADMIN_USER ?? defaultUsers().admin).trim()
+  return (process.env.ROM_ADMIN_USER ?? DEFAULT_USERS.admin).trim()
 }
 
 /** Senha única de todas as roles — ignora env para evitar drift na Vercel. */
@@ -77,7 +56,7 @@ export function getAdminPassword() {
 }
 
 export function getStaffUser() {
-  return (process.env.ROM_STAFF_USER ?? defaultUsers().staff).trim()
+  return (process.env.ROM_STAFF_USER ?? DEFAULT_USERS.staff).trim()
 }
 
 export function getStaffPassword() {
@@ -85,7 +64,7 @@ export function getStaffPassword() {
 }
 
 export function getFinanceUser() {
-  return (process.env.ROM_FINANCE_USER ?? defaultUsers().financeiro).trim()
+  return (process.env.ROM_FINANCE_USER ?? DEFAULT_USERS.financeiro).trim()
 }
 
 export function getFinancePassword() {
@@ -93,7 +72,7 @@ export function getFinancePassword() {
 }
 
 export function getStockUser() {
-  return (process.env.ROM_STOCK_USER ?? defaultUsers().estoque).trim()
+  return (process.env.ROM_STOCK_USER ?? DEFAULT_USERS.estoque).trim()
 }
 
 export function getStockPassword() {
@@ -141,7 +120,7 @@ export async function createSessionToken(user: string, role: AuthRole) {
     false,
     ['sign']
   )
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`rom-session:${role}:${user}`))
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`gv-session:${role}:${user}`))
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
@@ -181,7 +160,6 @@ export async function getSession(req: NextRequest): Promise<AuthSession | null> 
         }
       }
     }
-    // Cookie antigo (pré dual-login) — invalida silenciosamente
   }
 
   return null
@@ -248,10 +226,16 @@ export async function requireAdmin(req: NextRequest) {
 
 /** Painel Financeiro (Sprint 4) — admin ou financeiro. Staff nunca acessa. */
 export async function requireFinance(req: NextRequest) {
-  return createRoleValidator(['admin', 'financeiro'], 'Acesso restrito ao financeiro')(req)
+  return createRoleValidator(
+    ['admin', 'financeiro'],
+    'Acesso restrito ao financeiro'
+  )(req)
 }
 
-/** Painel Estoque — admin, financeiro (acesso duplo) ou estoque. Staff nunca acessa. */
+/** Painel Estoque — admin, financeiro ou estoque. */
 export async function requireStock(req: NextRequest) {
-  return createRoleValidator(['admin', 'financeiro', 'estoque'], 'Acesso restrito ao estoque')(req)
+  return createRoleValidator(
+    ['admin', 'financeiro', 'estoque'],
+    'Acesso restrito ao estoque'
+  )(req)
 }

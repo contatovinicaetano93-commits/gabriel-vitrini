@@ -16,7 +16,7 @@ Instância isolada, com repositório, projeto Vercel, banco Neon e credenciais p
 
 1. Criar o projeto `gabriel-vitrini` no Neon.
 2. Copiar a connection string somente para `DATABASE_URL` desta instância.
-3. Não executar seeds Brasil/Iguatemi. O preset `vitrini` começa sem contatos.
+3. O preset `vitrini` começa sem contatos (este repo não tem seeds de outras unidades).
 
 O schema é aplicado pelo pipeline versionado em `db/migrations.json`:
 

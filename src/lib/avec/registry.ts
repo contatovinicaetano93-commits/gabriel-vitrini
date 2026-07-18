@@ -42,7 +42,7 @@ export interface AvecReportDef {
 }
 
 /**
- * Mapa A→B→C (Cérebro: Hoje → Semana → Comercial).
+ * Mapa A→B→C (Hoje → Semana → Comercial).
  * Sem 0081, comissões, NF. Estoque tem registry próprio (ver STOCK abaixo).
  */
 const CORE: AvecReportDef[] = [

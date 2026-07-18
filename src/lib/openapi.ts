@@ -1,9 +1,9 @@
 export const openAPISpec = {
   openapi: '3.0.0',
   info: {
-    title: 'ROM Brasil API',
+    title: 'Gabriel Vitrini API',
     version: '1.0.0',
-    description: 'Gestão de Salões e KPIs com integração Avec',
+    description: 'Operação do salão Gabriel Vitrini com integração Avec',
   },
   servers: [{ url: 'http://localhost:3000', description: 'Local' }],
   paths: {

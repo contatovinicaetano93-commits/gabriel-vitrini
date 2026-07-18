@@ -4,7 +4,7 @@ export interface DeploymentContext {
   panel: RomPanelId
   display_name: string
   product_name: string
-  /** Host da instância (ex.: rom-iguatemi.vercel.app) — útil para auditar qual deploy rodou o sync. */
+  /** Host da instância (ex.: gabriel-vitrini.vercel.app). */
   host: string | null
   vercel_env: string | null
   vercel_url: string | null
@@ -27,7 +27,7 @@ function readPublicPanel(): RomPanelId | null {
   return parseRomPanelId(raw)
 }
 
-/** Contexto da instância — cada projeto Vercel deve ter painel, banco e Avec próprios. */
+/** Contexto da instância — projeto Vercel, Neon e Avec exclusivos do Gabriel Vitrini. */
 export function getDeploymentContext(): DeploymentContext {
   const brand = getBrand()
   return {
@@ -40,7 +40,7 @@ export function getDeploymentContext(): DeploymentContext {
   }
 }
 
-/** Detecta configuração perigosa que pode apontar frontend e backend para painéis diferentes. */
+/** Detecta configuração perigosa (painel público vs servidor divergente). */
 export function validateDeploymentEnv(): DeploymentValidation {
   const warnings: string[] = []
   const serverPanel = readServerPanel()
@@ -52,12 +52,25 @@ export function validateDeploymentEnv(): DeploymentValidation {
     )
   }
 
+  const rawServer = process.env.ROM_PANEL?.trim().toLowerCase()
+  const rawPublic = process.env.NEXT_PUBLIC_ROM_PANEL?.trim().toLowerCase()
+  for (const [label, raw] of [
+    ['ROM_PANEL', rawServer],
+    ['NEXT_PUBLIC_ROM_PANEL', rawPublic],
+  ] as const) {
+    if (raw && raw !== 'vitrini' && raw !== 'gabriel-vitrini') {
+      warnings.push(
+        `${label}=${raw} não é válido neste repositório (somente vitrini). Ajuste para vitrini.`
+      )
+    }
+  }
+
   if (!process.env.DATABASE_URL?.trim()) {
-    warnings.push('DATABASE_URL ausente — use um banco Neon dedicado para esta instância.')
+    warnings.push('DATABASE_URL ausente — use um banco Neon dedicado ao Gabriel Vitrini.')
   }
 
   if (!process.env.AVEC_API_TOKEN?.trim() && process.env.AVEC_MOCK !== '1' && process.env.AVEC_MOCK !== 'true') {
-    warnings.push('AVEC_API_TOKEN ausente — cada unidade precisa do token Avec da própria loja.')
+    warnings.push('AVEC_API_TOKEN ausente — use o token Avec exclusivo desta unidade.')
   }
 
   return { ok: warnings.length === 0, warnings }
@@ -71,9 +84,7 @@ export function deploymentLabel(): string {
 
 /** Host público padrão quando headers/env Vercel não estão disponíveis. */
 export function defaultProductionHost(): string {
-  const panel = getRomPanelId()
-  if (panel === 'iguatemi') return 'rom-iguatemi.vercel.app'
-  if (panel === 'brasil') return 'rom-club.vercel.app'
+  void getRomPanelId()
   return 'gabriel-vitrini.vercel.app'
 }
 

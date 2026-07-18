@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { normalizeAvecWebhookBody } from '@/lib/avec/webhook-ingest'
 
 describe('normalizeAvecWebhookBody', () => {
-  it('aceita payload ROM flat', () => {
+  it('aceita payload flat', () => {
     const n = normalizeAvecWebhookBody({
       event: 'appointment.created',
       client_id: '99',

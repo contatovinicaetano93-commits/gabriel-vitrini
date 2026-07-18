@@ -14,8 +14,6 @@ const ENV_KEYS = [
   'ROM_ACCESS_TOKEN',
   'ROM_STAFF_USER',
   'ROM_STAFF_PASSWORD',
-  'ROM_PANEL',
-  'NEXT_PUBLIC_ROM_PANEL',
 ] as const
 
 const snapshot = new Map<string, string | undefined>()
@@ -46,8 +44,6 @@ describe('auth dual login', () => {
       ROM_ACCESS_TOKEN: 'token-antigo',
       ROM_STAFF_USER: 'EQUIPE-VITRINI',
       ROM_STAFF_PASSWORD: 'outra-staff',
-      ROM_PANEL: 'vitrini',
-      NEXT_PUBLIC_ROM_PANEL: 'vitrini',
     })
 
     expect(isAuthEnabled()).toBe(true)
@@ -67,15 +63,13 @@ describe('auth dual login', () => {
     expect(validateCredentials('ADMIN-VITRINI', 'outra-senha-antiga')).toBeNull()
   })
 
-  it('usa usuários padrão do painel quando env de usuário está vazio', () => {
+  it('usa usuários padrão Vitrini quando env de usuário está vazio', () => {
     setEnv({
       ROM_ADMIN_USER: undefined,
       ROM_ADMIN_PASSWORD: undefined,
       ROM_ACCESS_TOKEN: undefined,
       ROM_STAFF_USER: undefined,
       ROM_STAFF_PASSWORD: undefined,
-      ROM_PANEL: 'vitrini',
-      NEXT_PUBLIC_ROM_PANEL: 'vitrini',
     })
 
     expect(validateCredentials('ADMIN-VITRINI', 'Senha@123')).toEqual({
@@ -90,29 +84,25 @@ describe('auth dual login', () => {
 
   it('valida admin e staff com roles distintas', () => {
     setEnv({
-      ROM_ADMIN_USER: 'ADMIN-BRASIL',
-      ROM_ADMIN_PASSWORD: 'Senha@brasil',
-      ROM_STAFF_USER: 'FUNC-BRASIL',
-      ROM_STAFF_PASSWORD: 'Senha@func',
-      ROM_PANEL: 'brasil',
-      NEXT_PUBLIC_ROM_PANEL: 'brasil',
+      ROM_ADMIN_USER: 'ADMIN-VITRINI',
+      ROM_STAFF_USER: 'EQUIPE-VITRINI',
     })
 
     expect(isAuthEnabled()).toBe(true)
     expect(isStaffAuthConfigured()).toBe(true)
-    expect(validateCredentials('ADMIN-BRASIL', 'Senha@123')).toEqual({
-      user: 'ADMIN-BRASIL',
+    expect(validateCredentials('ADMIN-VITRINI', 'Senha@123')).toEqual({
+      user: 'ADMIN-VITRINI',
       role: 'admin',
     })
-    expect(validateCredentials('FUNC-BRASIL', 'Senha@123')).toEqual({
-      user: 'FUNC-BRASIL',
+    expect(validateCredentials('EQUIPE-VITRINI', 'Senha@123')).toEqual({
+      user: 'EQUIPE-VITRINI',
       role: 'staff',
     })
-    expect(validateCredentials('admin-brasil', 'Senha@123')).toEqual({
-      user: 'ADMIN-BRASIL',
+    expect(validateCredentials('admin-vitrini', 'Senha@123')).toEqual({
+      user: 'ADMIN-VITRINI',
       role: 'admin',
     })
-    expect(validateCredentials('FUNC-BRASIL', 'Senha@brasil')).toBeNull()
+    expect(validateCredentials('EQUIPE-VITRINI', 'errada')).toBeNull()
     expect(canViewRevenue('admin')).toBe(true)
     expect(canViewRevenue('staff')).toBe(false)
   })
@@ -120,9 +110,7 @@ describe('auth dual login', () => {
   it('gera tokens de sessão diferentes por role', async () => {
     setEnv({
       ROM_ADMIN_USER: 'admin',
-      ROM_ADMIN_PASSWORD: 'admin-pass',
       ROM_STAFF_USER: 'staff',
-      ROM_STAFF_PASSWORD: 'staff-pass',
     })
 
     const adminTok = await createSessionToken('admin', 'admin')

@@ -882,7 +882,7 @@ export function normalizeStockValuationRow(row: Record<string, unknown>): Normal
   return { key, totalCost, percentage }
 }
 
-// Mapeia nome de serviço Avec → categoria ROM (heurística simples).
+// Mapeia nome de serviço Avec → categoria do salão (heurística simples).
 export function guessServiceCategory(name: string): 'corte' | 'tratamento' | 'coloracao' | 'bem_estar' | 'outro' {
   const n = name.toLowerCase()
   if (n.includes('corte') || n.includes('cabeleir')) return 'corte'
