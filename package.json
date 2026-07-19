@@ -10,7 +10,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "node scripts/run-migrations.mjs",
-    "verify:deploy": "bash scripts/post-deploy-verification.sh"
+    "stripe:portal": "node scripts/setup-stripe-portal.mjs",
+    "vercel:env-pro": "node scripts/set-pro-vercel-env.mjs",
+    "verify:deploy": "bash scripts/post-deploy-verification.sh",
+    "verify:pro": "bash scripts/pro-smoke.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
@@ -23,6 +26,7 @@
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^3.9.2",
+    "stripe": "^18.5.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
