@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  DEFAULT_SHARED_PASSWORD,
   canViewRevenue,
   createSessionToken,
-  DEFAULT_SHARED_PASSWORD,
+  getAdminPassword,
   isAuthEnabled,
+  isAuthorized,
   isStaffAuthConfigured,
   validateCredentials,
 } from '@/lib/auth'
+import { NextRequest } from 'next/server'
 
 const ENV_KEYS = [
   'ROM_ADMIN_USER',
@@ -14,8 +17,15 @@ const ENV_KEYS = [
   'ROM_ACCESS_TOKEN',
   'ROM_STAFF_USER',
   'ROM_STAFF_PASSWORD',
+  'ROM_FINANCE_USER',
+  'ROM_FINANCE_PASSWORD',
+  'ROM_STOCK_USER',
+  'ROM_STOCK_PASSWORD',
   'ROM_PANEL',
   'NEXT_PUBLIC_ROM_PANEL',
+  'ROM_SESSION_SECRET',
+  'CRON_SECRET',
+  'VERCEL_ENV',
 ] as const
 
 const snapshot = new Map<string, string | undefined>()
@@ -39,56 +49,50 @@ afterEach(() => {
 })
 
 describe('auth dual login', () => {
-  it('usa Senha@123 em todas as roles mesmo com env de senha diferente', () => {
+  it('env tem prioridade sobre o fallback Senha@123', () => {
     setEnv({
       ROM_ADMIN_USER: 'ADMIN-VITRINI',
-      ROM_ADMIN_PASSWORD: 'outra-senha-antiga',
-      ROM_ACCESS_TOKEN: 'token-antigo',
+      ROM_ADMIN_PASSWORD: 'senha-forte-admin',
       ROM_STAFF_USER: 'EQUIPE-VITRINI',
-      ROM_STAFF_PASSWORD: 'outra-staff',
+      ROM_STAFF_PASSWORD: 'senha-forte-staff',
       ROM_PANEL: 'vitrini',
       NEXT_PUBLIC_ROM_PANEL: 'vitrini',
+      ROM_SESSION_SECRET: 'session-secret-test',
     })
 
-    expect(isAuthEnabled()).toBe(true)
-    expect(isStaffAuthConfigured()).toBe(true)
-    expect(validateCredentials('ADMIN-VITRINI', DEFAULT_SHARED_PASSWORD)).toEqual({
+    expect(getAdminPassword()).toBe('senha-forte-admin')
+    expect(validateCredentials('ADMIN-VITRINI', 'senha-forte-admin')).toEqual({
       user: 'ADMIN-VITRINI',
       role: 'admin',
     })
-    expect(validateCredentials('EQUIPE-VITRINI', DEFAULT_SHARED_PASSWORD)).toEqual({
-      user: 'EQUIPE-VITRINI',
-      role: 'staff',
-    })
-    expect(validateCredentials('FINANCEIRO-VITRINI', DEFAULT_SHARED_PASSWORD)?.role).toBe(
-      'financeiro'
-    )
-    expect(validateCredentials('ESTOQUE-VITRINI', DEFAULT_SHARED_PASSWORD)?.role).toBe('estoque')
-    expect(validateCredentials('ADMIN-VITRINI', 'outra-senha-antiga')).toBeNull()
+    expect(validateCredentials('ADMIN-VITRINI', DEFAULT_SHARED_PASSWORD)).toBeNull()
   })
 
-  it('usa usuários padrão do painel quando env de usuário está vazio', () => {
+  it('sem env de senha, mantém fallback Senha@123 (transição)', () => {
     setEnv({
       ROM_ADMIN_USER: undefined,
       ROM_ADMIN_PASSWORD: undefined,
       ROM_ACCESS_TOKEN: undefined,
       ROM_STAFF_USER: undefined,
       ROM_STAFF_PASSWORD: undefined,
+      ROM_FINANCE_USER: undefined,
+      ROM_FINANCE_PASSWORD: undefined,
+      ROM_STOCK_USER: undefined,
+      ROM_STOCK_PASSWORD: undefined,
       ROM_PANEL: 'vitrini',
       NEXT_PUBLIC_ROM_PANEL: 'vitrini',
+      ROM_SESSION_SECRET: 'session-secret-test',
     })
 
-    expect(validateCredentials('ADMIN-VITRINI', 'Senha@123')).toEqual({
+    expect(isAuthEnabled()).toBe(true)
+    expect(validateCredentials('ADMIN-VITRINI', DEFAULT_SHARED_PASSWORD)).toEqual({
       user: 'ADMIN-VITRINI',
       role: 'admin',
     })
-    expect(validateCredentials('EQUIPE-VITRINI', 'Senha@123')).toEqual({
-      user: 'EQUIPE-VITRINI',
-      role: 'staff',
-    })
+    expect(validateCredentials('EQUIPE-VITRINI', DEFAULT_SHARED_PASSWORD)?.role).toBe('staff')
   })
 
-  it('valida admin e staff com roles distintas', () => {
+  it('valida admin e staff com roles e senhas distintas do env', () => {
     setEnv({
       ROM_ADMIN_USER: 'ADMIN-BRASIL',
       ROM_ADMIN_PASSWORD: 'Senha@brasil',
@@ -96,19 +100,20 @@ describe('auth dual login', () => {
       ROM_STAFF_PASSWORD: 'Senha@func',
       ROM_PANEL: 'brasil',
       NEXT_PUBLIC_ROM_PANEL: 'brasil',
+      ROM_SESSION_SECRET: 'session-secret-test',
     })
 
     expect(isAuthEnabled()).toBe(true)
     expect(isStaffAuthConfigured()).toBe(true)
-    expect(validateCredentials('ADMIN-BRASIL', 'Senha@123')).toEqual({
+    expect(validateCredentials('ADMIN-BRASIL', 'Senha@brasil')).toEqual({
       user: 'ADMIN-BRASIL',
       role: 'admin',
     })
-    expect(validateCredentials('FUNC-BRASIL', 'Senha@123')).toEqual({
+    expect(validateCredentials('FUNC-BRASIL', 'Senha@func')).toEqual({
       user: 'FUNC-BRASIL',
       role: 'staff',
     })
-    expect(validateCredentials('admin-brasil', 'Senha@123')).toEqual({
+    expect(validateCredentials('admin-brasil', 'Senha@brasil')).toEqual({
       user: 'ADMIN-BRASIL',
       role: 'admin',
     })
@@ -123,6 +128,7 @@ describe('auth dual login', () => {
       ROM_ADMIN_PASSWORD: 'admin-pass',
       ROM_STAFF_USER: 'staff',
       ROM_STAFF_PASSWORD: 'staff-pass',
+      ROM_SESSION_SECRET: 'session-secret-test',
     })
 
     const adminTok = await createSessionToken('admin', 'admin')
@@ -130,5 +136,30 @@ describe('auth dual login', () => {
     expect(adminTok).toHaveLength(64)
     expect(staffTok).toHaveLength(64)
     expect(adminTok).not.toEqual(staffTok)
+  })
+
+  it('não aceita Bearer com senha de login — só CRON_SECRET', async () => {
+    setEnv({
+      ROM_ADMIN_USER: 'ADMIN-VITRINI',
+      ROM_ADMIN_PASSWORD: 'senha-forte-admin',
+      ROM_SESSION_SECRET: 'session-secret-test',
+      CRON_SECRET: 'cron-secret-xyz',
+      VERCEL_ENV: 'production',
+    })
+
+    const withPassword = new NextRequest('https://example.com/api/avec/sync', {
+      headers: { authorization: 'Bearer senha-forte-admin' },
+    })
+    expect(await isAuthorized(withPassword, { allowHeaderTokens: true })).toBe(false)
+
+    const withDefault = new NextRequest('https://example.com/api/avec/sync', {
+      headers: { authorization: `Bearer ${DEFAULT_SHARED_PASSWORD}` },
+    })
+    expect(await isAuthorized(withDefault, { allowHeaderTokens: true })).toBe(false)
+
+    const withCron = new NextRequest('https://example.com/api/avec/sync', {
+      headers: { authorization: 'Bearer cron-secret-xyz' },
+    })
+    expect(await isAuthorized(withCron, { allowHeaderTokens: true })).toBe(true)
   })
 })
