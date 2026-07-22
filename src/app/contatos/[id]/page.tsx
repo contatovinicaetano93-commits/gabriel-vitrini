@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import {
   ChevronLeft,
   Phone,
@@ -36,6 +36,7 @@ import { CATEGORY_LABEL } from '@/lib/salon/constants'
 import { apiFetch } from '@/lib/api-client'
 import { buildClientWhatsAppMessage } from '@/lib/whatsapp/client-message'
 import { LastVisitCard, type LastVisitData } from '../../_components/LastVisitCard'
+import { contactReturnLabel, sanitizeContactReturnTo } from '@/lib/auth-redirect'
 
 interface Service {
   id: string
@@ -98,9 +99,9 @@ const STATUS_FLOW = ['novo', 'em_atendimento', 'agendado', 'convertido', 'perdid
 const REC_TONE: Record<string, string> = {
   overdue: 'border-danger/40 bg-danger/10',
   due_soon: 'border-warning/40 bg-warning/10',
-  scheduled: 'border-gold/40 bg-gold/10',
+  scheduled: 'border-sky-500/40 bg-sky-500/10',
   upsell: 'border-gold/40 bg-gold/10',
-  crosssell: 'border-gold/40 bg-gold/10',
+  crosssell: 'border-sky-500/40 bg-sky-500/10',
 }
 
 function ServiceStateBadge({ state, days }: { state: Service['state']; days: number | null }) {
@@ -177,6 +178,10 @@ function eventMeta(e: ContactEvent): { icon: React.ReactNode; title: string; det
 export default function ContactDetailPage() {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const returnTo = sanitizeContactReturnTo(searchParams.get('returnTo'), '/contatos')
+  const backLabel = contactReturnLabel(returnTo)
+  const goBack = () => router.push(returnTo)
   const [data, setData] = useState<Profile | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -340,8 +345,8 @@ export default function ContactDetailPage() {
   if (error || !data) {
     return (
       <main className="flex flex-1 flex-col gap-4 px-5 py-6">
-        <button onClick={() => router.push('/contatos')} className="flex items-center gap-1 text-sm text-muted">
-          <ChevronLeft size={18} /> Contatos
+        <button onClick={goBack} className="flex items-center gap-1 text-sm text-muted">
+          <ChevronLeft size={18} /> {backLabel}
         </button>
         <p className="rounded-2xl border border-border bg-card p-4 text-sm text-muted">
           {error ?? 'Contato não encontrado.'}
@@ -369,8 +374,8 @@ export default function ContactDetailPage() {
 
   return (
     <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-5 px-5 py-6 lg:gap-8 lg:px-8 lg:py-8">
-      <button onClick={() => router.push('/contatos')} className="flex items-center gap-1 text-sm text-muted active:text-foreground lg:hover:text-foreground">
-        <ChevronLeft size={18} /> Contatos
+      <button onClick={goBack} className="flex items-center gap-1 text-sm text-muted active:text-foreground lg:hover:text-foreground">
+        <ChevronLeft size={18} /> {backLabel}
       </button>
 
       {(mutationError || mutationOk) && (
@@ -561,6 +566,17 @@ export default function ContactDetailPage() {
               target="_blank"
               rel="noopener noreferrer"
               title="Abrir WhatsApp com mensagem pessoal de reativação"
+              onClick={() => {
+                void apiFetch('/api/reactivation/outreach', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    contactId: contact.id,
+                    surface: 'contact_detail',
+                    lastDoneAtAtSend: last_visit?.last_done_at ?? null,
+                  }),
+                }).catch(() => {})
+              }}
               className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-success/40 bg-success/10 py-3 text-sm font-semibold text-success"
             >
               <MessageSquare size={16} />
@@ -623,7 +639,7 @@ export default function ContactDetailPage() {
                 <ServiceStateBadge state={s.state} days={s.days_until} />
               </div>
               {s.scheduled_at && (
-                <p className="mt-2 inline-flex items-center gap-1 rounded-lg bg-gold/10 px-2 py-1 text-[0.65rem] font-medium text-gold-strong">
+                <p className="mt-2 inline-flex items-center gap-1 rounded-lg bg-sky-500/10 px-2 py-1 text-[0.65rem] font-medium text-sky-700">
                   <Calendar size={11} /> Agendado: {fmtSchedule(s.scheduled_at)}
                 </p>
               )}

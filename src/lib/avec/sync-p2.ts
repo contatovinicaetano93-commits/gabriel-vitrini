@@ -8,7 +8,8 @@ import {
 } from '@/lib/avec/normalize'
 import { resolveReportId, getDailyReports } from '@/lib/avec/registry'
 import { saveReportSnapshot } from '@/lib/avec/snapshots'
-import { upsertSalonP2Daily } from '@/lib/salon/p2-metrics'
+import { upsertSalonP2Daily, type P2PaymentRow } from '@/lib/salon/p2-metrics'
+import { avecSiteParam } from '@/lib/brand'
 
 type SyncStatsLike = {
   snapshots_saved: number
@@ -26,10 +27,37 @@ function todayIsoLocal() {
   }).format(new Date())
 }
 
+function addCalendarDays(isoYmd: string, delta: number) {
+  const [y, m, d] = isoYmd.split('-').map(Number)
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + delta))
+  return dt.toISOString().slice(0, 10)
+}
+
+function isoToBr(isoYmd: string) {
+  const [y, m, d] = isoYmd.split('-')
+  return `${d}/${m}/${y}`
+}
+
+function listDaysInclusive(fromIso: string, toIso: string): string[] {
+  const out: string[] = []
+  let cur = fromIso
+  while (cur <= toIso) {
+    out.push(cur)
+    cur = addCalendarDays(cur, 1)
+  }
+  return out
+}
+
 function asRows(result: unknown): Record<string, unknown>[] {
-  if (Array.isArray(result)) return result as Record<string, unknown>[]
-  if (result && typeof result === 'object' && Array.isArray((result as { rows?: unknown }).rows)) {
-    return (result as { rows: Record<string, unknown>[] }).rows
+  // Validate array items are objects before casting
+  if (Array.isArray(result)) {
+    return result.every((item) => item && typeof item === 'object') ? (result as Record<string, unknown>[]) : []
+  }
+  if (result && typeof result === 'object') {
+    const rows = (result as { rows?: unknown }).rows
+    if (Array.isArray(rows) && rows.every((item) => item && typeof item === 'object')) {
+      return rows as Record<string, unknown>[]
+    }
   }
   return []
 }
@@ -53,6 +81,56 @@ function resolveId(mapper: string): string | null {
   const def = getDailyReports().find((r) => r.mapper === mapper)
   if (!def) return null
   return resolveReportId(def)
+}
+
+function aggregatePaymentMix(rows: Record<string, unknown>[]): P2PaymentRow[] {
+  const totals = new Map<string, number>()
+  for (const row of rows) {
+    const p = normalizeP2PaymentRow(row)
+    if (!p) continue
+    totals.set(p.method, (totals.get(p.method) ?? 0) + p.amount)
+  }
+  const total = [...totals.values()].reduce((a, b) => a + b, 0)
+  return [...totals.entries()]
+    .map(([method, amount]) => ({
+      method,
+      amount: Math.round(amount * 100) / 100,
+      share: total > 0 ? Math.round((amount / total) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount)
+}
+
+/**
+ * Sync 0081 (formas de pagamento) dia a dia.
+ * Fast: só hoje. Full (via syncP2): últimos `daysBack` dias + hoje.
+ */
+export async function syncPaymentMixRecent(
+  stats: SyncStatsLike,
+  syncRunId?: string,
+  daysBack = 0,
+) {
+  const id0081 = resolveId('payment_mix') ?? '0081'
+  const today = todayIsoLocal()
+  const from = addCalendarDays(today, -Math.max(0, daysBack))
+  const days = listDaysInclusive(from, today)
+
+  for (const day of days) {
+    const params = {
+      inicio: isoToBr(day),
+      fim: isoToBr(day),
+      site: avecSiteParam(),
+      limit: 250,
+    }
+    try {
+      const rows = asRows(await fetchAllAvecReport(id0081, params))
+      await snapshotSafe(id0081, params, rows, stats, syncRunId)
+      const payment_mix = aggregatePaymentMix(rows)
+      stats.p2_rows = (stats.p2_rows ?? 0) + payment_mix.length
+      await upsertSalonP2Daily(day, { payment_mix })
+    } catch (e) {
+      stats.errors.push(`P2 0081 ${day}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 }
 
 /**
@@ -154,35 +232,6 @@ export async function syncP2Kpis(stats: SyncStatsLike, syncRunId?: string) {
     }
   }
 
-  const payment_mix: { method: string; amount: number; share: number }[] = []
-  let paymentMixOk = false
-  const id0081 = resolveId('payment_mix')
-  if (id0081) {
-    try {
-      const rows = asRows(await fetchAllAvecReport(id0081, params))
-      await snapshotSafe(id0081, params, rows, stats, syncRunId)
-      const byMethod = new Map<string, number>()
-      for (const row of rows) {
-        const p = normalizeP2PaymentRow(row)
-        if (!p) continue
-        stats.p2_rows = (stats.p2_rows ?? 0) + 1
-        byMethod.set(p.method, (byMethod.get(p.method) ?? 0) + p.amount)
-      }
-      const total = [...byMethod.values()].reduce((a, b) => a + b, 0)
-      for (const [method, amount] of byMethod) {
-        payment_mix.push({
-          method,
-          amount: Math.round(amount * 100) / 100,
-          share: total > 0 ? Math.round((amount / total) * 1000) / 10 : 0,
-        })
-      }
-      payment_mix.sort((a, b) => b.amount - a.amount)
-      paymentMixOk = true
-    } catch (e) {
-      stats.errors.push(`P2 0081: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-
   // Só escreve os campos cujo relatório teve sucesso — evita apagar dados
   // válidos do dia quando outro relatório falha parcialmente.
   const patch: {
@@ -192,7 +241,6 @@ export async function syncP2Kpis(stats: SyncStatsLike, syncRunId?: string) {
     ratings_avg?: number
     ratings_count?: number
     birthday_count?: number
-    payment_mix?: { method: string; amount: number; share: number }[]
   } = {}
   if (bookingChannelsOk) patch.booking_channels = booking_channels.slice(0, 8)
   if (packagesOk) {
@@ -204,7 +252,6 @@ export async function syncP2Kpis(stats: SyncStatsLike, syncRunId?: string) {
     patch.ratings_count = ratings_count
   }
   if (birthdaysOk) patch.birthday_count = birthday_count
-  if (paymentMixOk) patch.payment_mix = payment_mix
 
   if (Object.keys(patch).length > 0) {
     try {
@@ -213,4 +260,7 @@ export async function syncP2Kpis(stats: SyncStatsLike, syncRunId?: string) {
       stats.errors.push(`P2 upsert: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+
+  // 0081: últimos 7 dias (full) — dia a dia para o Financeiro somar o mês sem double-count.
+  await syncPaymentMixRecent(stats, syncRunId, 7)
 }

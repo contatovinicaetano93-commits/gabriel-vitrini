@@ -41,6 +41,27 @@ export function fmtSchedule(iso: string) {
   })
 }
 
+/** Partes do horário pra cards de agenda (hora em destaque). */
+export function fmtScheduleParts(iso: string, timeZone = SALON_TIMEZONE) {
+  const d = new Date(iso)
+  const time = d.toLocaleTimeString('pt-BR', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  const dayIso = toSalonDateIso(d, timeZone)
+  const isToday = dayIso === todayIso(timeZone)
+  const day = isToday
+    ? 'Hoje'
+    : d.toLocaleDateString('pt-BR', {
+        timeZone,
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+      })
+  return { time, day, isToday }
+}
+
 export function timeAgo(iso: string) {
   const diff = Date.now() - new Date(iso).getTime()
   const min = Math.floor(diff / 60000)
@@ -56,6 +77,32 @@ export function timeAgo(iso: string) {
 export function formatCurrency(value: number | null | undefined) {
   if (value === null || value === undefined) return '—'
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+/** Número pt-BR com casas decimais (ex.: 2.111.249,31). */
+export function formatNumberBr(value: number | null | undefined, digits = 2) {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—'
+  return value.toLocaleString('pt-BR', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+}
+
+/** Percentual pt-BR (ex.: 45,2%). Valor já em pontos percentuais (0–100), não fração. */
+export function formatPercentPoints(value: number | null | undefined, digits = 1) {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—'
+  return `${value.toLocaleString('pt-BR', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}%`
+}
+
+/** YYYY-MM-DD → DD/MM/YYYY para relatórios. */
+export function formatDateBr(iso: string | null | undefined) {
+  if (!iso) return '—'
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  if (!m) return iso
+  return `${m[3]}/${m[2]}/${m[1]}`
 }
 
 export function formatVisitDate(iso: string) {
