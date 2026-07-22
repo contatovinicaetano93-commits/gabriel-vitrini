@@ -4,8 +4,8 @@ import { isProduction } from '@/lib/env'
 
 export const AUTH_COOKIE = 'rom_session'
 
-/** Senha padrão compartilhada por todas as roles (override via env). */
-export const DEFAULT_SHARED_PASSWORD = 'Senha@123'
+/** Sessão de painel — 24h (operacional; renovar no login). */
+export const SESSION_MAX_AGE_SEC = 60 * 60 * 24
 
 export type AuthRole = 'admin' | 'staff' | 'financeiro' | 'estoque'
 
@@ -71,9 +71,9 @@ export function getAdminUser() {
   return (process.env.ROM_ADMIN_USER ?? defaultUsers().admin).trim()
 }
 
-/** Senha única de todas as roles — ignora env para evitar drift na Vercel. */
+/** Senha admin — só via env (nunca hardcoded). */
 export function getAdminPassword() {
-  return DEFAULT_SHARED_PASSWORD
+  return (process.env.ROM_ADMIN_PASSWORD ?? process.env.ROM_ACCESS_TOKEN ?? '').trim()
 }
 
 export function getStaffUser() {
@@ -81,7 +81,7 @@ export function getStaffUser() {
 }
 
 export function getStaffPassword() {
-  return DEFAULT_SHARED_PASSWORD
+  return (process.env.ROM_STAFF_PASSWORD ?? '').trim()
 }
 
 export function getFinanceUser() {
@@ -89,7 +89,7 @@ export function getFinanceUser() {
 }
 
 export function getFinancePassword() {
-  return DEFAULT_SHARED_PASSWORD
+  return (process.env.ROM_FINANCE_PASSWORD ?? '').trim()
 }
 
 export function getStockUser() {
@@ -97,16 +97,43 @@ export function getStockUser() {
 }
 
 export function getStockPassword() {
-  return DEFAULT_SHARED_PASSWORD
+  return (process.env.ROM_STOCK_PASSWORD ?? '').trim()
+}
+
+/**
+ * Segredo de assinatura do cookie — separado da senha de login.
+ * Preferir ROM_SESSION_SECRET; fallback CRON_SECRET; local pode usar senha admin.
+ */
+export function getSessionSecret() {
+  return (
+    process.env.ROM_SESSION_SECRET?.trim() ||
+    process.env.CRON_SECRET?.trim() ||
+    getAdminPassword()
+  )
 }
 
 function listAccounts(): Account[] {
-  return [
-    { user: getAdminUser(), password: getAdminPassword(), role: 'admin' },
-    { user: getStaffUser(), password: getStaffPassword(), role: 'staff' },
-    { user: getFinanceUser(), password: getFinancePassword(), role: 'financeiro' },
-    { user: getStockUser(), password: getStockPassword(), role: 'estoque' },
-  ]
+  const accounts: Account[] = []
+  const adminPass = getAdminPassword()
+  if (adminPass) {
+    accounts.push({ user: getAdminUser(), password: adminPass, role: 'admin' })
+  }
+  const staffUser = getStaffUser()
+  const staffPass = getStaffPassword()
+  if (staffUser && staffPass) {
+    accounts.push({ user: staffUser, password: staffPass, role: 'staff' })
+  }
+  const financeUser = getFinanceUser()
+  const financePass = getFinancePassword()
+  if (financeUser && financePass) {
+    accounts.push({ user: financeUser, password: financePass, role: 'financeiro' })
+  }
+  const stockUser = getStockUser()
+  const stockPass = getStockPassword()
+  if (stockUser && stockPass) {
+    accounts.push({ user: stockUser, password: stockPass, role: 'estoque' })
+  }
+  return accounts
 }
 
 export function isAuthEnabled() {
@@ -131,17 +158,23 @@ export function canViewRevenue(role: AuthRole | null | undefined) {
 
 /** HMAC-SHA256 compatível com Edge Runtime (Web Crypto). */
 export async function createSessionToken(user: string, role: AuthRole) {
-  const account = listAccounts().find((a) => a.role === role && timingSafeEqual(a.user, user))
-  if (!account) return ''
+  const account = listAccounts().find((a) => a.role === role && usernamesMatch(a.user, user))
+  const secret = getSessionSecret()
+  if (!account || !secret) return ''
   const enc = new TextEncoder()
   const key = await crypto.subtle.importKey(
     'raw',
-    enc.encode(account.password),
+    enc.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign']
+    ['sign'],
   )
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`rom-session:${role}:${user}`))
+  // v2: assina com ROM_SESSION_SECRET (não com a senha de login).
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    enc.encode(`rom-session:v2:${role}:${account.user}`),
+  )
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
@@ -149,7 +182,7 @@ export async function createSessionToken(user: string, role: AuthRole) {
 
 export function validateCredentials(
   username: string,
-  password: string
+  password: string,
 ): { user: string; role: AuthRole } | null {
   const user = normalizeUsername(username)
   const pass = password.trim()
@@ -164,7 +197,7 @@ export function validateCredentials(
 
 export async function getSession(req: NextRequest): Promise<AuthSession | null> {
   if (!isAuthEnabled()) {
-    // Produção sem senha = fechado (nunca abrir o painel). Dev sem senha = aberto (conveniência local).
+    // Produção sem senha = fechado. Dev sem senha = aberto (conveniência local).
     if (isProduction()) return null
     return { user: getAdminUser(), role: 'admin', can_view_revenue: true }
   }
@@ -181,26 +214,28 @@ export async function getSession(req: NextRequest): Promise<AuthSession | null> 
         }
       }
     }
-    // Cookie antigo (pré dual-login) — invalida silenciosamente
   }
 
   return null
 }
 
+/**
+ * Autorização de request.
+ * Header tokens: só CRON_SECRET (nunca senha de login / ROM_ACCESS_TOKEN).
+ */
 export async function isAuthorized(req: NextRequest, { allowHeaderTokens = true }: AuthOptions = {}) {
-  // Produção sem senha = fechado (nunca abrir o painel). Dev sem senha = aberto (conveniência local).
   if (!isAuthEnabled()) return !isProduction()
 
   if (await getSession(req)) return true
 
   if (!allowHeaderTokens) return false
 
-  const auth = req.headers.get('authorization')
-  const cron = process.env.CRON_SECRET
-  if (cron && (auth === `Bearer ${cron}` || req.headers.get('x-cron-secret') === cron)) return true
+  const cron = process.env.CRON_SECRET?.trim()
+  if (!cron) return false
 
-  const legacyToken = getAdminPassword()
-  if (legacyToken && auth === `Bearer ${legacyToken}`) return true
+  const auth = req.headers.get('authorization')
+  if (auth === `Bearer ${cron}`) return true
+  if (req.headers.get('x-cron-secret') === cron) return true
 
   return false
 }
@@ -227,10 +262,7 @@ export async function requireSession(req: NextRequest) {
 }
 
 /** Factory para criar validadores de role. */
-function createRoleValidator(
-  allowedRoles: AuthRole[],
-  restrictionMessage: string,
-) {
+function createRoleValidator(allowedRoles: AuthRole[], restrictionMessage: string) {
   return async (req: NextRequest) => {
     const auth = await requireSession(req)
     if (!auth.ok) return auth
@@ -246,12 +278,15 @@ export async function requireAdmin(req: NextRequest) {
   return createRoleValidator(['admin'], 'Acesso restrito ao admin operacional')(req)
 }
 
-/** Painel Financeiro (Sprint 4) — admin ou financeiro. Staff nunca acessa. */
+/** Painel Financeiro — admin ou financeiro. Staff nunca acessa. */
 export async function requireFinance(req: NextRequest) {
   return createRoleValidator(['admin', 'financeiro'], 'Acesso restrito ao financeiro')(req)
 }
 
-/** Painel Estoque — admin, financeiro (acesso duplo) ou estoque. Staff nunca acessa. */
+/** Painel Estoque — admin, financeiro (acesso duplo) ou estoque. */
 export async function requireStock(req: NextRequest) {
-  return createRoleValidator(['admin', 'financeiro', 'estoque'], 'Acesso restrito ao estoque')(req)
+  return createRoleValidator(
+    ['admin', 'financeiro', 'estoque'],
+    'Acesso restrito ao estoque',
+  )(req)
 }
