@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  DEFAULT_SHARED_PASSWORD,
   canViewRevenue,
   createSessionToken,
   getAdminPassword,
@@ -48,53 +49,50 @@ afterEach(() => {
 })
 
 describe('auth dual login', () => {
-  it('usa senhas do env (não hardcoded)', () => {
+  it('env tem prioridade sobre o fallback Senha@123', () => {
     setEnv({
       ROM_ADMIN_USER: 'ADMIN-VITRINI',
       ROM_ADMIN_PASSWORD: 'senha-forte-admin',
-      ROM_ACCESS_TOKEN: 'token-antigo',
       ROM_STAFF_USER: 'EQUIPE-VITRINI',
       ROM_STAFF_PASSWORD: 'senha-forte-staff',
-      ROM_FINANCE_USER: 'FINANCEIRO-VITRINI',
-      ROM_FINANCE_PASSWORD: 'senha-forte-fin',
-      ROM_STOCK_USER: 'ESTOQUE-VITRINI',
-      ROM_STOCK_PASSWORD: 'senha-forte-est',
       ROM_PANEL: 'vitrini',
       NEXT_PUBLIC_ROM_PANEL: 'vitrini',
       ROM_SESSION_SECRET: 'session-secret-test',
     })
 
-    expect(isAuthEnabled()).toBe(true)
-    expect(isStaffAuthConfigured()).toBe(true)
     expect(getAdminPassword()).toBe('senha-forte-admin')
     expect(validateCredentials('ADMIN-VITRINI', 'senha-forte-admin')).toEqual({
       user: 'ADMIN-VITRINI',
       role: 'admin',
     })
-    expect(validateCredentials('EQUIPE-VITRINI', 'senha-forte-staff')).toEqual({
-      user: 'EQUIPE-VITRINI',
-      role: 'staff',
-    })
-    expect(validateCredentials('ADMIN-VITRINI', 'Senha@123')).toBeNull()
-    expect(validateCredentials('ADMIN-VITRINI', 'token-antigo')).toBeNull()
+    expect(validateCredentials('ADMIN-VITRINI', DEFAULT_SHARED_PASSWORD)).toBeNull()
   })
 
-  it('sem ROM_ADMIN_PASSWORD auth fica desabilitado', () => {
+  it('sem env de senha, mantém fallback Senha@123 (transição)', () => {
     setEnv({
       ROM_ADMIN_USER: undefined,
       ROM_ADMIN_PASSWORD: undefined,
       ROM_ACCESS_TOKEN: undefined,
       ROM_STAFF_USER: undefined,
       ROM_STAFF_PASSWORD: undefined,
+      ROM_FINANCE_USER: undefined,
+      ROM_FINANCE_PASSWORD: undefined,
+      ROM_STOCK_USER: undefined,
+      ROM_STOCK_PASSWORD: undefined,
       ROM_PANEL: 'vitrini',
       NEXT_PUBLIC_ROM_PANEL: 'vitrini',
+      ROM_SESSION_SECRET: 'session-secret-test',
     })
 
-    expect(isAuthEnabled()).toBe(false)
-    expect(validateCredentials('ADMIN-VITRINI', 'Senha@123')).toBeNull()
+    expect(isAuthEnabled()).toBe(true)
+    expect(validateCredentials('ADMIN-VITRINI', DEFAULT_SHARED_PASSWORD)).toEqual({
+      user: 'ADMIN-VITRINI',
+      role: 'admin',
+    })
+    expect(validateCredentials('EQUIPE-VITRINI', DEFAULT_SHARED_PASSWORD)?.role).toBe('staff')
   })
 
-  it('valida admin e staff com roles e senhas distintas', () => {
+  it('valida admin e staff com roles e senhas distintas do env', () => {
     setEnv({
       ROM_ADMIN_USER: 'ADMIN-BRASIL',
       ROM_ADMIN_PASSWORD: 'Senha@brasil',
@@ -153,6 +151,11 @@ describe('auth dual login', () => {
       headers: { authorization: 'Bearer senha-forte-admin' },
     })
     expect(await isAuthorized(withPassword, { allowHeaderTokens: true })).toBe(false)
+
+    const withDefault = new NextRequest('https://example.com/api/avec/sync', {
+      headers: { authorization: `Bearer ${DEFAULT_SHARED_PASSWORD}` },
+    })
+    expect(await isAuthorized(withDefault, { allowHeaderTokens: true })).toBe(false)
 
     const withCron = new NextRequest('https://example.com/api/avec/sync', {
       headers: { authorization: 'Bearer cron-secret-xyz' },

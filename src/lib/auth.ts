@@ -7,6 +7,12 @@ export const AUTH_COOKIE = 'rom_session'
 /** Sessão de painel — 24h (operacional; renovar no login). */
 export const SESSION_MAX_AGE_SEC = 60 * 60 * 24
 
+/**
+ * Fallback temporário enquanto as senhas não são rotacionadas na Vercel.
+ * Env (ROM_*_PASSWORD) sempre tem prioridade — troque o fallback quando for a hora.
+ */
+export const DEFAULT_SHARED_PASSWORD = 'Senha@123'
+
 export type AuthRole = 'admin' | 'staff' | 'financeiro' | 'estoque'
 
 export interface AuthSession {
@@ -71,9 +77,13 @@ export function getAdminUser() {
   return (process.env.ROM_ADMIN_USER ?? defaultUsers().admin).trim()
 }
 
-/** Senha admin — só via env (nunca hardcoded). */
+/** Senha admin — env tem prioridade; fallback temporário DEFAULT_SHARED_PASSWORD. */
 export function getAdminPassword() {
-  return (process.env.ROM_ADMIN_PASSWORD ?? process.env.ROM_ACCESS_TOKEN ?? '').trim()
+  return (
+    process.env.ROM_ADMIN_PASSWORD?.trim() ||
+    process.env.ROM_ACCESS_TOKEN?.trim() ||
+    DEFAULT_SHARED_PASSWORD
+  )
 }
 
 export function getStaffUser() {
@@ -81,7 +91,7 @@ export function getStaffUser() {
 }
 
 export function getStaffPassword() {
-  return (process.env.ROM_STAFF_PASSWORD ?? '').trim()
+  return process.env.ROM_STAFF_PASSWORD?.trim() || DEFAULT_SHARED_PASSWORD
 }
 
 export function getFinanceUser() {
@@ -89,7 +99,7 @@ export function getFinanceUser() {
 }
 
 export function getFinancePassword() {
-  return (process.env.ROM_FINANCE_PASSWORD ?? '').trim()
+  return process.env.ROM_FINANCE_PASSWORD?.trim() || DEFAULT_SHARED_PASSWORD
 }
 
 export function getStockUser() {
@@ -97,7 +107,7 @@ export function getStockUser() {
 }
 
 export function getStockPassword() {
-  return (process.env.ROM_STOCK_PASSWORD ?? '').trim()
+  return process.env.ROM_STOCK_PASSWORD?.trim() || DEFAULT_SHARED_PASSWORD
 }
 
 /**
