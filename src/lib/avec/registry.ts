@@ -44,7 +44,7 @@ export interface AvecReportDef {
 
 /**
  * Mapa A→B→C (Cérebro: Hoje → Semana → Comercial).
- * Sem comissões/NF. Estoque tem registry próprio (ver STOCK abaixo).
+ * Comissões e NF ficam de fora. Estoque tem registry próprio (ver STOCK abaixo).
  */
 const CORE: AvecReportDef[] = [
   // A — Hoje (cron fast)
@@ -99,14 +99,7 @@ const CORE: AvecReportDef[] = [
   { id: '0061', tier: 'C', name: 'Pacotes', mapper: 'packages', schedule: 'daily' },
   { id: '0104', tier: 'C', name: 'Avaliações', mapper: 'ratings', schedule: 'daily' },
   { id: '0001', tier: 'C', name: 'Aniversariantes', mapper: 'birthdays', schedule: 'daily' },
-  {
-    id: '0081',
-    tier: 'C',
-    name: 'Formas de pagamento',
-    mapper: 'payment_mix',
-    schedule: 'daily',
-    envKey: 'AVEC_REPORT_PAYMENT_MIX',
-  },
+  { id: '0081', tier: 'C', name: 'Formas de pagamento', mapper: 'payment_mix', schedule: 'daily' },
 ]
 
 /**

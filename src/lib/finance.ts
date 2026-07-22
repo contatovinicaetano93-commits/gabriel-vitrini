@@ -83,7 +83,7 @@ export async function createExpense(input: CreateExpenseInput): Promise<FinanceE
   if (!description) throw new Error('Descrição é obrigatória')
   if (!(input.amount > 0)) throw new Error('Valor precisa ser maior que zero')
 
-  const rows = await sql`
+  const rows = (await sql`
     insert into finance_expenses (category_id, description, amount, expense_date, notes, receipt_url, created_by)
     values (
       ${input.categoryId}, ${description}, ${input.amount}, ${input.expenseDate}::date,
@@ -92,8 +92,8 @@ export async function createExpense(input: CreateExpenseInput): Promise<FinanceE
     returning
       id, category_id, description, amount::float as amount,
       expense_date::text as expense_date, notes, receipt_url, created_at
-  `
-  return rows[0] as FinanceExpense
+  `) as FinanceExpense[]
+  return rows[0]
 }
 
 export async function deleteExpense(id: string): Promise<void> {
@@ -145,24 +145,88 @@ async function sumExpenses(from: string, to: string): Promise<number> {
   return Number(rows[0]?.total ?? 0) || 0
 }
 
-export interface FinanceRevenuePoint {
+export interface FinanceDayPoint {
   day: string
   revenue: number
+  attended: number
+  ticket_avg: number | null
 }
 
-/** Curva diária do mês a partir de salon_daily_metrics (Avec). Cobre o mês selecionado (melhor que o rolling 0088 em p3). */
-async function getRevenueCurve(from: string, to: string): Promise<FinanceRevenuePoint[]> {
+async function listDailyMetrics(from: string, to: string): Promise<FinanceDayPoint[]> {
   const sql = getSql()
   const rows = (await sql`
-    select day::text as day, coalesce(revenue, 0)::float as revenue
+    select
+      day::text as day,
+      coalesce(revenue, 0)::float as revenue,
+      coalesce(attended, 0)::int as attended,
+      ticket_avg::float as ticket_avg
     from salon_daily_metrics
     where day >= ${from}::date and day <= ${to}::date
     order by day asc
-  `) as { day: string; revenue: string | number }[]
+  `) as { day: string; revenue: number; attended: number; ticket_avg: number | null }[]
   return rows.map((r) => ({
-    day: r.day.slice(0, 10),
+    day: r.day,
     revenue: Math.round(Number(r.revenue) * 100) / 100,
+    attended: Number(r.attended) || 0,
+    ticket_avg: r.ticket_avg != null ? Math.round(Number(r.ticket_avg) * 100) / 100 : null,
   }))
+}
+
+async function sumAttended(from: string, to: string): Promise<number> {
+  const sql = getSql()
+  const rows = (await sql`
+    select coalesce(sum(attended), 0)::int as attended
+    from salon_daily_metrics
+    where day >= ${from}::date and day <= ${to}::date
+  `) as { attended: number }[]
+  return Number(rows[0]?.attended ?? 0) || 0
+}
+
+/**
+ * Custo de mercadoria vendida (proxy): soma do custo das saídas de estoque no período
+ * (Avec 0044 → stock_movements). Não é CMV fiscal completo.
+ */
+async function sumStockCogs(from: string, to: string): Promise<number> {
+  const sql = getSql()
+  try {
+    const rows = (await sql`
+      select coalesce(sum(coalesce(cost, 0)), 0)::float as cmv
+      from stock_movements
+      where type = 'saida'
+        and (occurred_at at time zone 'America/Sao_Paulo')::date >= ${from}::date
+        and (occurred_at at time zone 'America/Sao_Paulo')::date <= ${to}::date
+    `) as { cmv: number }[]
+    return Math.round(Number(rows[0]?.cmv ?? 0) * 100) / 100
+  } catch {
+    return 0
+  }
+}
+
+export interface PaymentReconciliation {
+  revenue: number
+  payments_total: number
+  delta: number
+  /** Tolerância: máx(R$ 1, 1% da receita). */
+  tolerance: number
+  status: 'aligned' | 'divergent' | 'missing_payments' | 'missing_revenue'
+}
+
+export function reconcileRevenueToPayments(
+  revenue: number,
+  payment_mix: P2PaymentRow[],
+): PaymentReconciliation {
+  const payments_total =
+    Math.round(payment_mix.reduce((s, p) => s + Number(p.amount || 0), 0) * 100) / 100
+  const delta = Math.round((payments_total - revenue) * 100) / 100
+  const tolerance = Math.max(1, Math.round(revenue * 0.01 * 100) / 100)
+
+  let status: PaymentReconciliation['status']
+  if (payments_total <= 0 && revenue > 0) status = 'missing_payments'
+  else if (revenue <= 0 && payments_total > 0) status = 'missing_revenue'
+  else if (Math.abs(delta) > tolerance) status = 'divergent'
+  else status = 'aligned'
+
+  return { revenue, payments_total, delta, tolerance, status }
 }
 
 export interface FinanceKpiBucket {
@@ -172,14 +236,23 @@ export interface FinanceKpiBucket {
   to: string
   revenue: number
   expenses: number
-  /** (receita - despesas) / receita, em % — null se não houver receita no período (Avec ainda não sincronizou). */
+  /** Proxy de comandas finalizadas (métrica attended da Avec/Lake). */
+  attended: number
+  /** Ticket médio do período (receita ÷ atendidos). */
+  ticket_avg: number | null
+  /** Série diária do mês (salon_daily_metrics — Avec sync + seed Lake). */
+  daily: FinanceDayPoint[]
+  /** CMV proxy: custo das saídas de estoque no mês. */
+  cmv: number
+  /** Margem após despesas e CMV: (receita − despesas − CMV) / receita. */
+  margin_after_cmv: number | null
+  /** (receita - despesas) / receita, em % — null se não houver receita no período. */
   gross_margin: number | null
-  /** Resultado do mês = receita Avec − saídas manuais (não é DFC contábil). */
   cash_flow: number
-  /** Faturamento por dia no período (Avec / salon_daily_metrics). */
-  revenue_curve: FinanceRevenuePoint[]
   /** Breakdown por forma de pagamento (relatório 0081 da Avec) — reconciliação. */
   payment_mix: P2PaymentRow[]
+  /** Receita (métricas) vs soma das formas de pagamento (0081). */
+  payment_reconciliation: PaymentReconciliation
   /** Conciliação CBS/IBS retidos no split fiscal (Plataforma Pública / export PSP). */
   fiscal_split: FiscalSplitSummary
 }
@@ -191,35 +264,54 @@ export interface FinanceKpis {
 
 async function buildBucket(monthKey: string): Promise<FinanceKpiBucket> {
   const { from, to } = monthRange(monthKey)
-  const [revenue, expenses, revenue_curve, payment_mix, fiscal_split] = await Promise.all([
+  const [revenue, expenses, payment_mix, fiscal_split, attended, daily, cmv] = await Promise.all([
     sumRevenue(from, to),
     sumExpenses(from, to),
-    getRevenueCurve(from, to),
     getPaymentMixRange(from, to),
     getFiscalSplitSummary(from, to),
+    sumAttended(from, to),
+    listDailyMetrics(from, to),
+    sumStockCogs(from, to),
   ])
-  const gross_margin = revenue > 0 ? Math.round(((revenue - expenses) / revenue) * 1000) / 10 : null
+  const revenueRounded = Math.round(revenue * 100) / 100
+  const expensesRounded = Math.round(expenses * 100) / 100
+  const gross_margin =
+    revenue > 0 ? Math.round(((revenue - expenses) / revenue) * 1000) / 10 : null
+  const ticket_avg = attended > 0 ? Math.round((revenueRounded / attended) * 100) / 100 : null
+  const margin_after_cmv =
+    revenue > 0 ? Math.round(((revenue - expenses - cmv) / revenue) * 1000) / 10 : null
+
   return {
     month: monthKey,
     label: labelMonthPt(monthKey),
     from,
     to,
-    revenue: Math.round(revenue * 100) / 100,
-    expenses: Math.round(expenses * 100) / 100,
+    revenue: revenueRounded,
+    expenses: expensesRounded,
+    attended,
+    ticket_avg,
+    daily,
+    cmv,
+    margin_after_cmv,
     gross_margin,
     cash_flow: Math.round((revenue - expenses) * 100) / 100,
-    revenue_curve,
     payment_mix,
+    payment_reconciliation: reconcileRevenueToPayments(revenueRounded, payment_mix),
     fiscal_split,
   }
 }
 
-/** KPIs do Financeiro. Receita/curva/mix via Avec; despesas são cadastro manual (fora da Avec). */
-export async function computeFinanceKpis(opts?: { month?: string; compareMonth?: string }): Promise<FinanceKpis> {
-  // Uma vez por request (memoizado no módulo) — evita DDL paralelo nos dois buckets.
+/** KPIs do Financeiro. Receita vem de salon_daily_metrics (Avec); despesas são cadastro manual. */
+export async function computeFinanceKpis(opts?: {
+  month?: string
+  compareMonth?: string
+}): Promise<FinanceKpis> {
   await ensureFiscalSplitTable().catch(() => undefined)
   const current = opts?.month ?? currentMonthKey(todayIso())
   const compare = opts?.compareMonth ?? previousMonthKey(current)
-  const [currentBucket, previousBucket] = await Promise.all([buildBucket(current), buildBucket(compare)])
+  const [currentBucket, previousBucket] = await Promise.all([
+    buildBucket(current),
+    buildBucket(compare),
+  ])
   return { current: currentBucket, previous: previousBucket }
 }

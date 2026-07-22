@@ -1,12 +1,23 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Plus, X, Trash2, Download, Camera, Paperclip } from 'lucide-react'
 import { upload } from '@vercel/blob/client'
-import { Area, AreaChart, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
-import { PrimaryButton } from '../_components/ui'
+import { CountBadge, PrimaryButton } from '../_components/ui'
+import {
+  CollapsibleBody,
+  SectionToggleHeader,
+  useSectionOpen,
+} from '../_components/CollapsibleSection'
+import { MonthYearField } from '../_components/MonthYearField'
 import { apiFetch } from '@/lib/api-client'
-import { formatCurrency, todayIso } from '@/lib/salon/format'
+import {
+  formatCurrency,
+  formatDateBr,
+  formatNumberBr,
+  formatPercentPoints,
+  todayIso,
+} from '@/lib/salon/format'
 
 interface FiscalSplitSummary {
   gross_paid: number
@@ -17,6 +28,13 @@ interface FiscalSplitSummary {
   settled_count: number
   configured: boolean
 }
+interface PaymentReconciliation {
+  revenue: number
+  payments_total: number
+  delta: number
+  tolerance: number
+  status: 'aligned' | 'divergent' | 'missing_payments' | 'missing_revenue'
+}
 interface FinanceKpiBucket {
   month: string
   label: string
@@ -24,10 +42,15 @@ interface FinanceKpiBucket {
   to: string
   revenue: number
   expenses: number
+  attended: number
+  ticket_avg: number | null
+  daily: { day: string; revenue: number; attended: number; ticket_avg: number | null }[]
+  cmv: number
+  margin_after_cmv: number | null
   gross_margin: number | null
   cash_flow: number
-  revenue_curve: { day: string; revenue: number }[]
   payment_mix: { method: string; amount: number; share: number }[]
+  payment_reconciliation: PaymentReconciliation
   fiscal_split: FiscalSplitSummary
 }
 interface FinanceKpis {
@@ -63,16 +86,17 @@ function FinanceKpiCard({
   label,
   value,
   delta,
+  compareLabel,
   positive,
   loading,
-  hint,
 }: {
   label: string
   value: string
   delta: string | null
+  /** Ex.: "Mai/2026" — mês escolhido em Comparar com (não necessariamente o anterior). */
+  compareLabel: string
   positive: boolean | null
   loading: boolean
-  hint?: string
 }) {
   return (
     <div className="rounded-2xl border border-border bg-card p-4">
@@ -88,19 +112,13 @@ function FinanceKpiCard({
                 positive == null ? 'text-muted' : positive ? 'text-success' : 'text-warning'
               }`}
             >
-              {delta} vs. mês anterior
+              {delta} vs. {compareLabel}
             </p>
           )}
-          {hint && <p className="mt-1 text-[0.65rem] text-muted">{hint}</p>}
         </>
       )}
     </div>
   )
-}
-
-function curveDayLabel(iso: string) {
-  const [, m, d] = iso.split('-')
-  return `${d}/${m}`
 }
 
 function currentMonthKey() {
@@ -138,6 +156,150 @@ function csvEscape(v: string | number | null | undefined) {
   return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
+function csvRow(...cells: Array<string | number | null | undefined>) {
+  return cells.map(csvEscape).join(';')
+}
+
+function csvMoney(v: number | null | undefined) {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—'
+  return formatCurrency(v)
+}
+
+function csvPercentPoints(v: number | null | undefined) {
+  return formatPercentPoints(v, 1)
+}
+
+function reconciliationStatusLabel(status: PaymentReconciliation['status']) {
+  switch (status) {
+    case 'aligned':
+      return 'Conciliado'
+    case 'divergent':
+      return 'Divergente'
+    case 'missing_payments':
+      return 'Sem formas de pagamento'
+    case 'missing_revenue':
+      return 'Sem receita'
+    default: {
+      const _exhaustive: never = status
+      return _exhaustive
+    }
+  }
+}
+
+const FINANCE_LEGEND: { term: string; meaning: string }[] = [
+  {
+    term: 'Receita',
+    meaning: 'Faturamento do período (sync Avec / métricas diárias do salão).',
+  },
+  {
+    term: 'Atendidos',
+    meaning: 'Quantidade de atendimentos concluídos no mês.',
+  },
+  {
+    term: 'Ticket médio',
+    meaning: 'Receita ÷ atendidos (quanto cada atendimento gerou em média).',
+  },
+  {
+    term: 'Despesas',
+    meaning: 'Gastos lançados manualmente no ROM neste mês (não vêm da Avec).',
+  },
+  {
+    term: 'Margem bruta (%)',
+    meaning: '((Receita − Despesas) ÷ Receita) × 100.',
+  },
+  {
+    term: 'CMV',
+    meaning: 'Custo das saídas de estoque no mês (proxy de produtos consumidos/vendidos).',
+  },
+  {
+    term: 'Margem após CMV',
+    meaning: '((Receita − Despesas − CMV) ÷ Receita) × 100. CMV = custo das saídas de estoque.',
+  },
+  {
+    term: 'Fluxo',
+    meaning: 'Receita − Despesas do período (caixa operacional simplificado).',
+  },
+  {
+    term: 'Formas de pagamento',
+    meaning: 'Relatório Avec 0081 — cartão, Pix, dinheiro etc., para conciliação.',
+  },
+  {
+    term: 'Conciliação',
+    meaning: 'Compara soma dos pagamentos (0081) com a receita das métricas.',
+  },
+  {
+    term: 'Split fiscal',
+    meaning: 'Bruto pago vs CBS/IBS retidos e líquido (quando settlements importados).',
+  },
+]
+
+const EMPTY_FISCAL_SPLIT: FiscalSplitSummary = {
+  gross_paid: 0,
+  cbs_retained: 0,
+  ibs_retained: 0,
+  net_received: 0,
+  pending_count: 0,
+  settled_count: 0,
+  configured: false,
+}
+
+const EMPTY_RECONCILIATION: PaymentReconciliation = {
+  revenue: 0,
+  payments_total: 0,
+  delta: 0,
+  tolerance: 1,
+  status: 'missing_payments',
+}
+
+function normalizeKpiBucket(bucket: FinanceKpiBucket): FinanceKpiBucket {
+  return {
+    ...bucket,
+    attended: bucket.attended ?? 0,
+    ticket_avg: bucket.ticket_avg ?? null,
+    daily: bucket.daily ?? [],
+    cmv: bucket.cmv ?? 0,
+    margin_after_cmv: bucket.margin_after_cmv ?? null,
+    payment_mix: bucket.payment_mix ?? [],
+    payment_reconciliation: bucket.payment_reconciliation ?? EMPTY_RECONCILIATION,
+    fiscal_split: bucket.fiscal_split ?? EMPTY_FISCAL_SPLIT,
+  }
+}
+
+function paymentReconciliationMessage(
+  rec: PaymentReconciliation,
+  hasMix: boolean,
+): { tone: 'success' | 'muted' | 'warning'; text: string } | null {
+  switch (rec.status) {
+    case 'aligned':
+      if (!hasMix) return null
+      return {
+        tone: 'success',
+        text: `Conciliado: pagamentos ${formatCurrency(rec.payments_total)} ≈ receita ${formatCurrency(rec.revenue)}`,
+      }
+    case 'missing_payments':
+      return {
+        tone: 'muted',
+        text: `Receita ${formatCurrency(rec.revenue)} sem formas de pagamento sincronizadas (0081) nesse mês — rode o sync Avec ou aguarde o cron.`,
+      }
+    case 'missing_revenue':
+      return {
+        tone: 'warning',
+        text: `Pagamentos ${formatCurrency(rec.payments_total)} sem receita em métricas — conferir relatório de faturamento.`,
+      }
+    case 'divergent': {
+      const sign = rec.delta > 0 ? '+' : ''
+      return {
+        tone: 'warning',
+        text: `Divergência ${sign}${formatCurrency(rec.delta)}: pagamentos ${formatCurrency(rec.payments_total)} vs receita ${formatCurrency(rec.revenue)} (tolerância ${formatCurrency(rec.tolerance)}).`,
+      }
+    }
+    default: {
+      const _exhaustive: never = rec.status
+      return _exhaustive
+    }
+  }
+}
+
 export default function FinanceiroPage() {
   const [month, setMonth] = useState(currentMonthKey())
   const [compareMonth, setCompareMonth] = useState('')
@@ -147,6 +309,10 @@ export default function FinanceiroPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showAdd, setShowAdd] = useState(false)
+  const [fiscalImporting, setFiscalImporting] = useState(false)
+  const [fiscalImportMsg, setFiscalImportMsg] = useState<string | null>(null)
+  const [dailyOpen, setDailyOpen] = useSectionOpen('financeiro.section.receita-diaria.open', false)
+  const [expensesOpen, setExpensesOpen] = useSectionOpen('financeiro.section.despesas.open', false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -160,7 +326,11 @@ export default function FinanceiroPage() {
       ])
       const [kpisJson, catJson, expJson] = await Promise.all([kpisRes.json(), catRes.json(), expRes.json()])
       if (kpisJson.error) throw new Error(kpisJson.error)
-      setKpis(kpisJson.data)
+      const raw = kpisJson.data as FinanceKpis
+      setKpis({
+        current: normalizeKpiBucket(raw.current),
+        previous: normalizeKpiBucket(raw.previous),
+      })
       setCategories(catJson.data ?? [])
       setExpenses(expJson.data?.expenses ?? [])
     } catch (e) {
@@ -174,42 +344,142 @@ export default function FinanceiroPage() {
     load()
   }, [load])
 
-  const chartData = useMemo(() => {
-    const curve = kpis?.current.revenue_curve ?? []
-    return curve.map((p) => ({
-      day: curveDayLabel(p.day),
-      revenue: p.revenue,
-    }))
-  }, [kpis])
-
   function downloadReport() {
     if (!kpis) return
-    const lines = [
-      ['Métrica', kpis.current.label, kpis.previous.label].map(csvEscape).join(';'),
-      ['Faturamento (Avec)', kpis.current.revenue, kpis.previous.revenue].map(csvEscape).join(';'),
-      ['Saídas manuais (fora da Avec)', kpis.current.expenses, kpis.previous.expenses].map(csvEscape).join(';'),
-      ['Margem (%)', kpis.current.gross_margin ?? '', kpis.previous.gross_margin ?? ''].map(csvEscape).join(';'),
-      ['Resultado do mês', kpis.current.cash_flow, kpis.previous.cash_flow].map(csvEscape).join(';'),
+    const cur = kpis.current
+    const prev = kpis.previous
+    const rec = cur.payment_reconciliation
+    const fiscal = cur.fiscal_split
+
+    const lines: string[] = [
+      csvRow('Relatório financeiro ROM'),
+      csvRow('Gerado em', new Date().toLocaleString('pt-BR')),
+      csvRow('Período', cur.label, 'vs', prev.label),
+      csvRow('Valores em Real (R$) — formato brasileiro: milhar com ponto, decimal com vírgula'),
       '',
-      ['Faturamento por dia — ' + kpis.current.label].map(csvEscape).join(';'),
-      ['Dia', 'Valor'].map(csvEscape).join(';'),
-      ...kpis.current.revenue_curve.map((p) => [p.day, p.revenue].map(csvEscape).join(';')),
+      csvRow('=== RESUMO ==='),
+      csvRow('Métrica', cur.label, prev.label, 'Variação'),
+      csvRow(
+        'Receita',
+        csvMoney(cur.revenue),
+        csvMoney(prev.revenue),
+        csvMoney(cur.revenue - prev.revenue),
+      ),
+      csvRow(
+        'Atendidos',
+        formatNumberBr(cur.attended, 0),
+        formatNumberBr(prev.attended, 0),
+        formatNumberBr(cur.attended - prev.attended, 0),
+      ),
+      csvRow(
+        'Ticket médio',
+        csvMoney(cur.ticket_avg),
+        csvMoney(prev.ticket_avg),
+        cur.ticket_avg != null && prev.ticket_avg != null
+          ? csvMoney(cur.ticket_avg - prev.ticket_avg)
+          : '—',
+      ),
+      csvRow(
+        'Despesas',
+        csvMoney(cur.expenses),
+        csvMoney(prev.expenses),
+        csvMoney(cur.expenses - prev.expenses),
+      ),
+      csvRow(
+        'Margem bruta (%)',
+        csvPercentPoints(cur.gross_margin),
+        csvPercentPoints(prev.gross_margin),
+        cur.gross_margin != null && prev.gross_margin != null
+          ? csvPercentPoints(cur.gross_margin - prev.gross_margin)
+          : '—',
+      ),
+      csvRow(
+        'Fluxo (receita − despesas)',
+        csvMoney(cur.cash_flow),
+        csvMoney(prev.cash_flow),
+        csvMoney(cur.cash_flow - prev.cash_flow),
+      ),
+      csvRow(
+        'CMV (saídas de estoque)',
+        csvMoney(cur.cmv),
+        csvMoney(prev.cmv),
+        csvMoney(cur.cmv - prev.cmv),
+      ),
+      csvRow(
+        'Margem após CMV (%)',
+        csvPercentPoints(cur.margin_after_cmv),
+        csvPercentPoints(prev.margin_after_cmv),
+        cur.margin_after_cmv != null && prev.margin_after_cmv != null
+          ? csvPercentPoints(cur.margin_after_cmv - prev.margin_after_cmv)
+          : '—',
+      ),
       '',
-      ['Formas de pagamento (Avec) — ' + kpis.current.label].map(csvEscape).join(';'),
-      ['Método', 'Valor', '% do total'].map(csvEscape).join(';'),
-      ...kpis.current.payment_mix.map((p) => [p.method, p.amount, p.share].map(csvEscape).join(';')),
+      csvRow('=== CONCILIAÇÃO DE PAGAMENTOS (Avec 0081) ==='),
+      csvRow('Status', reconciliationStatusLabel(rec.status)),
+      csvRow('Receita (métricas)', csvMoney(rec.revenue)),
+      csvRow('Soma formas de pagamento', csvMoney(rec.payments_total)),
+      csvRow('Diferença (pagamentos − receita)', csvMoney(rec.delta)),
+      csvRow('Tolerância', csvMoney(rec.tolerance)),
       '',
-      ['Saídas manuais (fora da Avec) — ' + kpis.current.label].map(csvEscape).join(';'),
-      ['Data', 'Descrição', 'Categoria', 'Valor'].map(csvEscape).join(';'),
-      ...expenses.map((e) =>
-        [e.expense_date, e.description, categoryName(e.category_id), e.amount].map(csvEscape).join(';')
+      csvRow(`=== FORMAS DE PAGAMENTO — ${cur.label} ===`),
+      csvRow('Método', 'Valor', '% do total'),
+      ...(cur.payment_mix.length > 0
+        ? cur.payment_mix.map((p) =>
+            csvRow(p.method, csvMoney(p.amount), csvPercentPoints(p.share)),
+          )
+        : [csvRow('(sem dados 0081 neste mês)')]),
+      '',
+      csvRow(`=== SPLIT FISCAL — ${cur.label} ===`),
+      csvRow('Bruto pago', csvMoney(fiscal.gross_paid)),
+      csvRow('CBS retido', csvMoney(fiscal.cbs_retained)),
+      csvRow('IBS retido', csvMoney(fiscal.ibs_retained)),
+      csvRow('Líquido recebido', csvMoney(fiscal.net_received)),
+      csvRow('Settlements', `${fiscal.settled_count} liquidados / ${fiscal.pending_count} pendentes`),
+      '',
+      csvRow(`=== RECEITA DIÁRIA — ${cur.label} ===`),
+      csvRow('Data', 'Receita', 'Atendidos', 'Ticket médio'),
+      ...(cur.daily.length > 0
+        ? cur.daily.map((d) =>
+            csvRow(
+              formatDateBr(d.day),
+              csvMoney(d.revenue),
+              formatNumberBr(d.attended, 0),
+              csvMoney(d.ticket_avg),
+            ),
+          )
+        : [csvRow('(sem receita diária)')]),
+      '',
+      csvRow(`=== DESPESAS — ${cur.label} ===`),
+      csvRow('Data', 'Descrição', 'Categoria', 'Valor'),
+      ...(expenses.length > 0
+        ? expenses.map((e) =>
+            csvRow(
+              formatDateBr(e.expense_date),
+              e.description,
+              categoryName(e.category_id),
+              csvMoney(e.amount),
+            ),
+          )
+        : [csvRow('(nenhuma despesa lançada)')]),
+      '',
+      csvRow('=== LEGENDA ==='),
+      csvRow('Termo', 'Significado'),
+      ...FINANCE_LEGEND.map((item) => csvRow(item.term, item.meaning)),
+      '',
+      csvRow(
+        'Observação',
+        'Despesas são manuais no ROM. Receita, atendidos, ticket e formas de pagamento vêm da Avec (quando o sync estiver ativo).',
       ),
     ]
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+
+    // BOM UTF-8: Excel/Numbers reconhecem acentos e formato BR.
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+      type: 'text/csv;charset=utf-8',
+    })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `financeiro_${kpis.current.month}_vs_${kpis.previous.month}.csv`
+    a.download = `financeiro_${cur.month}_vs_${prev.month}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -220,13 +490,36 @@ export default function FinanceiroPage() {
     load()
   }
 
+  async function importFiscalSettlements() {
+    setFiscalImporting(true)
+    setFiscalImportMsg(null)
+    try {
+      const res = await apiFetch('/api/financeiro/fiscal-split', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ month }),
+      })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      const imported = json.data?.imported ?? 0
+      setFiscalImportMsg(
+        imported > 0
+          ? `Importados ${imported} settlement(s).`
+          : json.data?.error ?? 'Nenhum settlement novo (verifique FISCAL_SPLIT_API_URL).',
+      )
+      await load()
+    } catch (e) {
+      setFiscalImportMsg(e instanceof Error ? e.message : String(e))
+    } finally {
+      setFiscalImporting(false)
+    }
+  }
+
   function categoryName(id: string | null) {
     return categories.find((c) => c.id === id)?.name ?? 'Sem categoria'
   }
 
   const noRevenueYet = Boolean(kpis && kpis.current.revenue === 0)
-  const revenueDelta = kpis ? fmtDelta(kpis.current.revenue, kpis.previous.revenue) : null
-  const revenueUp = kpis ? kpis.current.revenue >= kpis.previous.revenue : null
 
   return (
     <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-6 px-5 py-6 lg:px-8 lg:py-8">
@@ -234,26 +527,20 @@ export default function FinanceiroPage() {
         <div>
           <p className="text-[0.65rem] uppercase tracking-[0.25em] text-gold">Financeiro</p>
           <h1 className="mt-1 text-xl font-semibold lg:text-2xl">{kpis ? kpis.current.label : 'Este mês'}</h1>
-          <p className="mt-1 text-xs text-muted">Leitura do faturamento Avec · saídas manuais à parte</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1">
             <span className="text-[0.65rem] uppercase tracking-wide text-muted">Mês</span>
-            <input
-              type="month"
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-gold"
-            />
+            <MonthYearField value={month} onChange={setMonth} aria-label="Mês do financeiro" />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[0.65rem] uppercase tracking-wide text-muted">Comparar com</span>
-            <input
-              type="month"
+            <MonthYearField
               value={compareMonth}
-              onChange={(e) => setCompareMonth(e.target.value)}
-              placeholder="Automático"
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-gold"
+              onChange={setCompareMonth}
+              allowEmpty
+              emptyLabel="Automático"
+              aria-label="Comparar com"
             />
           </label>
           <button
@@ -273,228 +560,204 @@ export default function FinanceiroPage() {
         </div>
       )}
 
-      {/* Hero Avec */}
-      <section className="rounded-2xl border border-gold/25 bg-gradient-to-b from-gold/10 to-card p-5 lg:p-6">
-        <p className="text-[0.65rem] uppercase tracking-wide text-muted">Faturamento · Avec</p>
-        {loading || !kpis ? (
-          <div className="mt-2 h-10 w-40 animate-pulse rounded-lg bg-border" />
-        ) : (
-          <>
-            <p className="mt-1 text-3xl font-semibold tabular-nums lg:text-4xl">
-              {formatCurrency(kpis.current.revenue)}
-            </p>
-            {revenueDelta && (
-              <p
-                className={`mt-1 text-sm font-medium ${
-                  revenueUp == null ? 'text-muted' : revenueUp ? 'text-success' : 'text-warning'
-                }`}
-              >
-                {revenueDelta} vs. mês anterior
-              </p>
-            )}
-          </>
-        )}
-        {noRevenueYet && !loading && (
-          <p className="mt-2 text-xs text-muted">Ainda sem faturamento sincronizado pela Avec neste mês.</p>
-        )}
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAdd(true)}
-            className="flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/15 px-3 py-1.5 text-xs font-medium text-gold"
-          >
-            <Plus size={14} /> Registrar saída manual
-          </button>
-        </div>
-      </section>
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
         <FinanceKpiCard
-          label="Resultado do mês"
-          value={loading || !kpis ? '—' : formatCurrency(kpis.current.cash_flow)}
-          delta={kpis ? fmtDelta(kpis.current.cash_flow, kpis.previous.cash_flow) : null}
-          positive={kpis ? kpis.current.cash_flow >= kpis.previous.cash_flow : null}
+          label="Receita"
+          value={loading || !kpis ? '—' : formatCurrency(kpis.current.revenue)}
+          delta={kpis ? fmtDelta(kpis.current.revenue, kpis.previous.revenue) : null}
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={kpis ? kpis.current.revenue >= kpis.previous.revenue : null}
           loading={loading}
-          hint="Avec − saídas manuais"
         />
         <FinanceKpiCard
-          label="Margem"
+          label="Atendidos"
+          value={loading || !kpis ? '—' : String(kpis.current.attended ?? 0)}
+          delta={
+            kpis
+              ? (() => {
+                  const diff = (kpis.current.attended ?? 0) - (kpis.previous.attended ?? 0)
+                  if (diff === 0) return null
+                  return `${diff > 0 ? '+' : ''}${diff}`
+                })()
+              : null
+          }
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={kpis ? (kpis.current.attended ?? 0) >= (kpis.previous.attended ?? 0) : null}
+          loading={loading}
+        />
+        <FinanceKpiCard
+          label="Ticket médio"
+          value={
+            loading || !kpis
+              ? '—'
+              : kpis.current.ticket_avg != null
+                ? formatCurrency(kpis.current.ticket_avg)
+                : '—'
+          }
+          delta={
+            kpis && kpis.current.ticket_avg != null && kpis.previous.ticket_avg != null
+              ? fmtDelta(kpis.current.ticket_avg, kpis.previous.ticket_avg)
+              : null
+          }
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={
+            kpis && kpis.current.ticket_avg != null && kpis.previous.ticket_avg != null
+              ? kpis.current.ticket_avg >= kpis.previous.ticket_avg
+              : null
+          }
+          loading={loading}
+        />
+        <FinanceKpiCard
+          label="Despesas"
+          value={loading || !kpis ? '—' : formatCurrency(kpis.current.expenses)}
+          delta={kpis ? fmtDelta(kpis.current.expenses, kpis.previous.expenses) : null}
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={kpis ? kpis.current.expenses <= kpis.previous.expenses : null}
+          loading={loading}
+        />
+        <FinanceKpiCard
+          label="Margem bruta"
           value={loading || !kpis ? '—' : kpis.current.gross_margin != null ? `${kpis.current.gross_margin}%` : '—'}
           delta={
             kpis && kpis.current.gross_margin != null && kpis.previous.gross_margin != null
               ? fmtDelta(kpis.current.gross_margin, kpis.previous.gross_margin, 'pp')
               : null
           }
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
           positive={
             kpis && kpis.current.gross_margin != null && kpis.previous.gross_margin != null
               ? kpis.current.gross_margin >= kpis.previous.gross_margin
               : null
           }
           loading={loading}
-          hint="Não é margem contábil (CMV)"
         />
         <FinanceKpiCard
-          label="Saídas manuais"
-          value={loading || !kpis ? '—' : formatCurrency(kpis.current.expenses)}
-          delta={kpis ? fmtDelta(kpis.current.expenses, kpis.previous.expenses) : null}
-          positive={kpis ? kpis.current.expenses <= kpis.previous.expenses : null}
+          label="Fluxo (receita − despesas)"
+          value={loading || !kpis ? '—' : formatCurrency(kpis.current.cash_flow)}
+          delta={kpis ? fmtDelta(kpis.current.cash_flow, kpis.previous.cash_flow) : null}
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={kpis ? kpis.current.cash_flow >= kpis.previous.cash_flow : null}
           loading={loading}
-          hint="Fora da Avec"
         />
       </div>
 
-      {/* Curva diária Avec */}
-      {!loading && kpis && (
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <h2 className="text-sm font-medium">Faturamento por dia · Avec</h2>
-          <p className="mt-0.5 text-xs text-muted">Entradas diárias sincronizadas ({kpis.current.label})</p>
-          {chartData.length === 0 ? (
-            <p className="mt-3 text-xs text-muted">Sem curva diária ainda — aguarde a sync de faturamento.</p>
-          ) : (
-            <div className="mt-3 h-48 lg:h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="financeRevenue" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="var(--gold)" stopOpacity={0.35} />
-                      <stop offset="100%" stopColor="var(--gold)" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="day" stroke="var(--muted)" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis
-                    stroke="var(--muted)"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    width={48}
-                    tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
-                  />
-                  <Tooltip
-                    formatter={(value) => [formatCurrency(Number(value ?? 0)), 'Faturamento']}
-                    contentStyle={{
-                      background: 'var(--card-elevated)',
-                      border: '1px solid var(--border)',
-                      borderRadius: 12,
-                      color: 'var(--foreground)',
-                      fontSize: 12,
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="revenue"
-                    stroke="var(--gold)"
-                    strokeWidth={2.5}
-                    fill="url(#financeRevenue)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </section>
-      )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-2 xl:max-w-xl">
+        <FinanceKpiCard
+          label="CMV (estoque)"
+          value={loading || !kpis ? '—' : formatCurrency(kpis.current.cmv)}
+          delta={kpis ? fmtDelta(kpis.current.cmv, kpis.previous.cmv) : null}
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={kpis ? kpis.current.cmv <= kpis.previous.cmv : null}
+          loading={loading}
+        />
+        <FinanceKpiCard
+          label="Margem após CMV"
+          value={
+            loading || !kpis
+              ? '—'
+              : kpis.current.margin_after_cmv != null
+                ? formatPercentPoints(kpis.current.margin_after_cmv)
+                : '—'
+          }
+          delta={
+            kpis && kpis.current.margin_after_cmv != null && kpis.previous.margin_after_cmv != null
+              ? fmtDelta(kpis.current.margin_after_cmv, kpis.previous.margin_after_cmv, 'pp')
+              : null
+          }
+          compareLabel={kpis?.previous.label ?? 'período comparado'}
+          positive={
+            kpis && kpis.current.margin_after_cmv != null && kpis.previous.margin_after_cmv != null
+              ? kpis.current.margin_after_cmv >= kpis.previous.margin_after_cmv
+              : null
+          }
+          loading={loading}
+        />
+      </div>
 
-      {/* Mix de pagamento Avec */}
-      {!loading && kpis && (
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <h2 className="text-sm font-medium">Formas de pagamento · Avec</h2>
-          <p className="mt-0.5 text-xs text-muted">Relatório 0081 — Pix, cartão, dinheiro etc.</p>
-          {kpis.current.payment_mix.length === 0 ? (
-            <p className="mt-3 text-xs text-muted">
-              Sem dado de pagamento ainda. Após a próxima sync full com AVEC_REPORT_PAYMENT_MIX (ou id 0081), o mix
-              aparece aqui.
-            </p>
-          ) : (
-            <div className="mt-3 flex flex-col gap-2.5">
-              {kpis.current.payment_mix.map((p) => (
-                <div key={p.method} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium">{p.method}</span>
-                    <span className="tabular-nums text-muted">
-                      {formatCurrency(p.amount)} · {p.share}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
-                    <div className="h-full rounded-full bg-gold" style={{ width: `${Math.min(100, p.share)}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Saídas manuais — fora da Avec */}
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-medium">Saídas manuais</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Fora da Avec · {kpis?.current.label ?? 'este mês'}
-              {kpis ? ` · total ${formatCurrency(kpis.current.expenses)}` : ''}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowAdd(true)}
-            className="flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground/90 hover:bg-card"
-          >
-            <Plus size={14} /> Nova saída
-          </button>
-        </div>
-
-        {loading &&
-          Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-16 animate-pulse rounded-2xl bg-card" />)}
-
-        {!loading && expenses.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-border bg-card/50 p-4 text-sm text-muted">
-            Nenhuma saída manual neste mês. Estes lançamentos não vêm da Avec.
-          </div>
-        )}
-
-        {!loading &&
-          expenses.map((e) => (
-            <div key={e.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-4">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{e.description}</p>
-                <p className="mt-0.5 text-xs text-muted">
-                  {categoryName(e.category_id)} · {new Date(`${e.expense_date}T12:00:00`).toLocaleDateString('pt-BR')}
-                  <span className="ml-1.5 text-muted/80">· manual</span>
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-3">
-                {e.receipt_url && (
-                  <a
-                    href={e.receipt_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Ver nota fiscal"
-                    className="text-muted transition-colors hover:text-gold"
-                  >
-                    <Paperclip size={16} />
-                  </a>
-                )}
-                <span className="text-sm font-semibold tabular-nums">{formatCurrency(e.amount)}</span>
-                <button
-                  type="button"
-                  onClick={() => removeExpense(e.id)}
-                  aria-label="Excluir despesa"
-                  className="text-muted transition-colors hover:text-danger"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
+      <details className="rounded-2xl border border-border bg-card/60 px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium text-foreground/90">
+          Legenda das métricas
+        </summary>
+        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+          {FINANCE_LEGEND.map((item) => (
+            <div key={item.term} className="rounded-xl bg-surface/60 px-3 py-2">
+              <dt className="font-medium text-gold">{item.term}</dt>
+              <dd className="mt-0.5 text-xs leading-relaxed text-muted">{item.meaning}</dd>
             </div>
           ))}
-      </section>
+        </dl>
+        <p className="mt-3 text-xs text-muted">
+          O CSV exportado usa formato brasileiro (R$ 1.234,56) e inclui esta legenda no final do
+          arquivo.
+        </p>
+      </details>
 
-      {/* Split fiscal — secundário */}
+      {!loading && kpis && (kpis.current.daily?.length ?? 0) > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-4">
+          <SectionToggleHeader
+            title={`Receita diária — ${kpis.current.label}`}
+            badge={<CountBadge value={String(kpis.current.daily.length)} />}
+            open={dailyOpen}
+            onToggle={() => setDailyOpen((v) => !v)}
+          />
+          <CollapsibleBody open={dailyOpen} className="mt-3">
+            <p className="text-xs text-muted">
+              Fonte: salon_daily_metrics (sync Avec + histórico Lake).
+            </p>
+            <div className="mt-3 max-h-64 overflow-y-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="sticky top-0 bg-card text-[0.65rem] uppercase tracking-wide text-muted">
+                  <tr>
+                    <th className="py-1.5 font-medium">Dia</th>
+                    <th className="py-1.5 font-medium">Receita</th>
+                    <th className="py-1.5 font-medium">Atendidos</th>
+                    <th className="py-1.5 font-medium">Ticket</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...kpis.current.daily].reverse().map((d) => (
+                    <tr key={d.day} className="border-t border-border/60">
+                      <td className="py-1.5 tabular-nums">{d.day.slice(8)}/{d.day.slice(5, 7)}</td>
+                      <td className="py-1.5 tabular-nums">{formatCurrency(d.revenue)}</td>
+                      <td className="py-1.5 tabular-nums">{d.attended}</td>
+                      <td className="py-1.5 tabular-nums">
+                        {d.ticket_avg != null ? formatCurrency(d.ticket_avg) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CollapsibleBody>
+        </div>
+      )}
+
+      {!loading && noRevenueYet && (
+        <p className="-mt-3 text-xs text-muted">
+          Margem bruta e fluxo dependem do faturamento sincronizado pela Avec — ainda sem dado esse mês.
+        </p>
+      )}
+
       {!loading && kpis && (
-        <details className="rounded-2xl border border-border bg-card p-4">
-          <summary className="cursor-pointer text-sm font-medium">Split fiscal (opcional)</summary>
-          <p className="mt-1 text-xs text-muted">
-            CBS/IBS retidos na liquidação. O sistema só reconcilia — não processa pagamento.
-          </p>
+        <div className="rounded-2xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-medium">Split fiscal — {kpis.current.label}</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                CBS/IBS retidos na liquidação (Plataforma Pública / export do PSP). O ROM só reconcilia — não
+                processa pagamento.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={importFiscalSettlements}
+              disabled={fiscalImporting}
+              className="rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-surface disabled:opacity-50"
+            >
+              {fiscalImporting ? 'Importando…' : 'Importar settlements'}
+            </button>
+          </div>
+          {fiscalImportMsg && <p className="mt-2 text-xs text-muted">{fiscalImportMsg}</p>}
           {kpis.current.fiscal_split.settled_count === 0 && kpis.current.fiscal_split.pending_count === 0 ? (
             <p className="mt-3 text-xs text-muted">
               {kpis.current.fiscal_split.configured
@@ -535,8 +798,115 @@ export default function FinanceiroPage() {
               </div>
             </div>
           )}
-        </details>
+        </div>
       )}
+
+      {!loading && kpis && (
+        <div className="rounded-2xl border border-border bg-card p-4">
+          <h2 className="text-sm font-medium">Formas de pagamento — {kpis.current.label}</h2>
+          <p className="mt-0.5 text-xs text-muted">
+            Relatório 0081 da Avec (dinheiro, Pix, cartão etc.), reconciliado com a receita do mês.
+          </p>
+          {(() => {
+            const msg = paymentReconciliationMessage(
+              kpis.current.payment_reconciliation,
+              kpis.current.payment_mix.length > 0,
+            )
+            if (!msg) return null
+            const toneClass =
+              msg.tone === 'success' ? 'text-success' : msg.tone === 'warning' ? 'text-warning' : 'text-muted'
+            return <p className={`mt-2 text-xs ${toneClass}`}>{msg.text}</p>
+          })()}
+          {kpis.current.payment_mix.length === 0 ? (
+            <p className="mt-3 text-xs text-muted">Sem dado de pagamento sincronizado pela Avec esse mês.</p>
+          ) : (
+            <div className="mt-3 flex flex-col gap-2.5">
+              {kpis.current.payment_mix.map((p) => (
+                <div key={p.method} className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium">{p.method}</span>
+                    <span className="tabular-nums text-muted">
+                      {formatCurrency(p.amount)} · {formatPercentPoints(p.share)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                    <div className="h-full rounded-full bg-gold" style={{ width: `${p.share}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <SectionToggleHeader
+          title={`Despesas de ${kpis?.current.label ?? 'este mês'}`}
+          badge={<CountBadge value={loading ? '—' : String(expenses.length)} />}
+          open={expensesOpen}
+          onToggle={() => setExpensesOpen((v) => !v)}
+          aside={
+            <button
+              type="button"
+              onClick={() => setShowAdd(true)}
+              className="flex shrink-0 items-center gap-1.5 rounded-full border border-gold/40 bg-gold/10 px-3 py-1.5 text-xs font-medium text-gold"
+            >
+              <Plus size={14} /> Nova despesa
+            </button>
+          }
+        />
+
+        <CollapsibleBody open={expensesOpen} className="flex flex-col gap-2">
+          {loading &&
+            Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-16 animate-pulse rounded-2xl bg-card" />
+            ))}
+
+          {!loading && expenses.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-border bg-card/50 p-4 text-sm text-muted">
+              Nenhuma despesa cadastrada esse mês.
+            </div>
+          )}
+
+          {!loading &&
+            expenses.map((e) => (
+              <div
+                key={e.id}
+                className="flex items-center justify-between rounded-2xl border border-border bg-card p-4"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{e.description}</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {categoryName(e.category_id)} ·{' '}
+                    {new Date(`${e.expense_date}T12:00:00`).toLocaleDateString('pt-BR')}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-3">
+                  {e.receipt_url && (
+                    <a
+                      href={e.receipt_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Ver nota fiscal"
+                      className="text-muted transition-colors hover:text-gold"
+                    >
+                      <Paperclip size={16} />
+                    </a>
+                  )}
+                  <span className="text-sm font-semibold tabular-nums">{formatCurrency(e.amount)}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeExpense(e.id)}
+                    aria-label="Excluir despesa"
+                    className="text-muted transition-colors hover:text-danger"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </div>
+            ))}
+        </CollapsibleBody>
+      </div>
 
       {showAdd && (
         <AddExpenseSheet
@@ -652,10 +1022,7 @@ function AddExpenseSheet({
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border" />
         <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold">Nova saída manual</h2>
-            <p className="mt-0.5 text-xs text-muted">Fora da Avec — não altera o faturamento sincronizado</p>
-          </div>
+          <h2 className="text-base font-semibold">Nova despesa</h2>
           <button type="button" onClick={onClose} aria-label="Fechar" className="text-muted active:text-foreground">
             <X size={22} />
           </button>
@@ -813,7 +1180,7 @@ function AddExpenseSheet({
           </label>
           {err && <p className="text-sm text-danger">{err}</p>}
           <PrimaryButton type="submit" disabled={submitting}>
-            {submitting ? 'Salvando…' : 'Salvar saída'}
+            {submitting ? 'Salvando…' : 'Salvar despesa'}
           </PrimaryButton>
         </form>
       </div>
