@@ -411,6 +411,18 @@ export function ProLanding() {
                   ? 'Entrar'
                   : `Ir para pagamento · ${planPrice}`}
             </button>
+            {mode === 'subscribe' && (
+              <p className="text-[0.7rem] font-medium leading-relaxed text-muted">
+                Ao assinar, você concorda com o tratamento de dados descrito na{' '}
+                <Link
+                  href="/pro/privacidade"
+                  className="font-bold text-gold-strong underline-offset-2 hover:underline"
+                >
+                  Política de Privacidade
+                </Link>
+                .
+              </p>
+            )}
           </form>
 
           <button
