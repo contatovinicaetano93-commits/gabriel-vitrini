@@ -49,11 +49,12 @@ curl "https://api.telegram.org/bot<TOKEN>/setWebhook" \
   -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
 ```
 
-### WhatsApp (Evolution)
+### WhatsApp Cloud API (Meta)
 
-- Instância `rom-iguatemi`
-- Webhook: `https://SEU-DOMINIO/api/webhooks/whatsapp`
-- Header: `x-whatsapp-secret`
+- `WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` no Vercel
+- Callback: `https://SEU-DOMINIO/api/webhooks/whatsapp`
+- Verify token: `WHATSAPP_VERIFY_TOKEN` · App Secret: `WHATSAPP_APP_SECRET`
+- Opcional fora da janela 24h: `WHATSAPP_AFTERCARE_TEMPLATE`
 
 ### Avec (opcional webhook push)
 

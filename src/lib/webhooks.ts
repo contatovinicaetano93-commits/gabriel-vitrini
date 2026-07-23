@@ -6,16 +6,24 @@ function headerSecret(req: NextRequest, name: string) {
 }
 
 export function verifyWhatsAppWebhook(req: NextRequest): { ok: true } | { ok: false; reason: string } {
+  // Preferência: assinatura Meta (X-Hub-Signature-256) é validada na route com o raw body.
+  // Este helper cobre fallback por header/query (dev / proxies).
   const expected = process.env.WHATSAPP_WEBHOOK_SECRET?.trim()
   if (!expected) {
-    if (isProduction()) return { ok: false, reason: 'WHATSAPP_WEBHOOK_SECRET não configurado' }
+    // Em produção, se App Secret estiver configurado, a route usa assinatura.
+    if (process.env.WHATSAPP_APP_SECRET?.trim()) return { ok: true }
+    if (isProduction()) {
+      return {
+        ok: false,
+        reason: 'Configure WHATSAPP_APP_SECRET (recomendado) ou WHATSAPP_WEBHOOK_SECRET',
+      }
+    }
     return { ok: true }
   }
 
   const got =
     headerSecret(req, 'x-whatsapp-secret') ||
     headerSecret(req, 'x-webhook-secret') ||
-    headerSecret(req, 'x-evolution-secret') ||
     headerSecret(req, 'authorization').replace(/^Bearer\s+/i, '') ||
     (req.nextUrl.searchParams.get('secret')?.trim() ?? '')
 

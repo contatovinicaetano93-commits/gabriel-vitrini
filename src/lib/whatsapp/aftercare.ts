@@ -145,7 +145,11 @@ export async function processDueAftercare(limit = 40): Promise<{
     })
 
     try {
-      await adapter.sendMessage(phone, text)
+      if (adapter.sendProactiveMessage) {
+        await adapter.sendProactiveMessage(phone, text, 'aftercare')
+      } else {
+        await adapter.sendMessage(phone, text)
+      }
       await sql`
         update whatsapp_aftercare_messages
         set status = 'sent', sent_at = now(), error = null

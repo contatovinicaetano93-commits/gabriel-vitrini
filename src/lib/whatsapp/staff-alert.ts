@@ -15,9 +15,16 @@ async function sendWhatsAppAlerts(numbers: string[], text: string) {
   if (numbers.length === 0) return
   try {
     const adapter = getWhatsAppAdapter()
-    await Promise.all(numbers.map((n) => adapter.sendMessage(n, text).catch(() => {})))
+    await Promise.all(
+      numbers.map((n) =>
+        (adapter.sendProactiveMessage
+          ? adapter.sendProactiveMessage(n, text, 'alert')
+          : adapter.sendMessage(n, text)
+        ).catch(() => {}),
+      ),
+    )
   } catch {
-    // Evolution API não configurada — segue só com Telegram.
+    // Cloud API não configurada — segue só com Telegram.
   }
 }
 

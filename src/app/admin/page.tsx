@@ -66,7 +66,14 @@ interface HealthStatus {
     webhook_secret?: boolean
     webhook_url?: string
   }
-  whatsapp: { configured: boolean }
+  whatsapp: {
+    configured: boolean
+    provider?: string
+    verify_token?: boolean
+    app_secret?: boolean
+    webhook_secret?: boolean
+    aftercare_template?: boolean
+  }
   telegram: { configured: boolean; webhook_secret: boolean }
   cron: { configured: boolean }
   webhooks?: { avec_secret?: boolean }
@@ -271,7 +278,23 @@ export default function AdminPage() {
                 ok={Boolean(health.avec.webhook_secret ?? health.webhooks?.avec_secret)}
                 hint={health.avec.webhook_url ?? '/api/webhooks/avec'}
               />
-              <HealthRow label="WhatsApp (Evolution)" ok={health.whatsapp.configured} />
+              <HealthRow
+                label="WhatsApp Cloud API"
+                ok={health.whatsapp.configured}
+                hint={
+                  health.whatsapp.configured
+                    ? [
+                        health.whatsapp.provider || 'whatsapp_cloud',
+                        health.whatsapp.app_secret || health.whatsapp.webhook_secret
+                          ? 'assinatura ok'
+                          : 'sem app secret',
+                        health.whatsapp.aftercare_template ? 'aftercare template' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : 'WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID'
+                }
+              />
               <HealthRow label="Telegram bot" ok={health.telegram.configured} />
               <HealthRow label="CRON_SECRET (backup)" ok={health.cron.configured} />
               <HealthRow

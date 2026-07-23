@@ -24,7 +24,13 @@ export async function sendFinanceReminder() {
   ].join('\n')
 
   const adapter = getWhatsAppAdapter()
-  const results = await Promise.allSettled(numbers.map((n) => adapter.sendMessage(n, text)))
+  const results = await Promise.allSettled(
+    numbers.map((n) =>
+      adapter.sendProactiveMessage
+        ? adapter.sendProactiveMessage(n, text, 'reminder')
+        : adapter.sendMessage(n, text),
+    ),
+  )
   const sentTo = numbers.filter((_, i) => results[i].status === 'fulfilled')
   return { sent: sentTo.length > 0, sent_to: sentTo, failed: numbers.length - sentTo.length }
 }

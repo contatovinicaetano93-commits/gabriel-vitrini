@@ -96,8 +96,14 @@ export async function getHealthStatus() {
       kpi_layers: kpiLayers,
     },
     whatsapp: {
-      configured: envOk('EVOLUTION_API_URL') && envOk('EVOLUTION_API_KEY') && envOk('EVOLUTION_API_INSTANCE'),
-      webhook_secret: envOk('WHATSAPP_WEBHOOK_SECRET'),
+      configured:
+        (envOk('WHATSAPP_ACCESS_TOKEN') || envOk('WHATSAPP_TOKEN')) &&
+        envOk('WHATSAPP_PHONE_NUMBER_ID'),
+      provider: 'whatsapp_cloud',
+      verify_token: envOk('WHATSAPP_VERIFY_TOKEN'),
+      app_secret: envOk('WHATSAPP_APP_SECRET'),
+      webhook_secret: envOk('WHATSAPP_WEBHOOK_SECRET') || envOk('WHATSAPP_APP_SECRET'),
+      aftercare_template: envOk('WHATSAPP_AFTERCARE_TEMPLATE'),
     },
     telegram: {
       configured: envOk('TELEGRAM_BOT_TOKEN'),
