@@ -9,6 +9,8 @@ import { listUpcomingSchedules } from '@/lib/services'
 import { getLastAvecSync } from '@/lib/avec/sync'
 import { isAvecConfigured } from '@/lib/avec/client'
 import { todayIso } from '@/lib/salon/format'
+import { compareScheduleByTimeThenName } from '@/lib/salon/sort'
+import { getReactivationKpis } from '@/lib/salon/reactivation-kpi'
 
 export async function GET(req: NextRequest) {
   try {
@@ -20,20 +22,28 @@ export async function GET(req: NextRequest) {
     const day = todayIso()
     const sql = getSql()
 
-    const [salonRaw, playbook, scheduleToday, leadRows, avecLast] = await Promise.all([
+    const [salonRaw, playbook, scheduleRaw, leadRows, avecLast, reactivation] = await Promise.all([
       getSalonMetrics(day),
       listActionItems(),
-      listUpcomingSchedules(1, 15),
+      // Hoje + próximos dias, ordenados por data/hora (mais próximo primeiro).
+      listUpcomingSchedules(7, 150),
       sql`
         select
           count(*) filter (where status = 'novo')::int as novos,
           count(*) filter (where status = 'novo' and channel = 'whatsapp')::int as whatsapp_novos
         from contacts
-      `,
+      ` as unknown as Promise<{ novos: number; whatsapp_novos: number }[]>,
       getLastAvecSync(),
+      getReactivationKpis().catch(() => ({
+        window_days: 21,
+        contacted: 0,
+        reactivated: 0,
+        rate: null as number | null,
+      })),
     ])
 
-    const leads = leadRows[0] as { novos: number; whatsapp_novos: number }
+    const scheduleToday = [...scheduleRaw].sort(compareScheduleByTimeThenName)
+    const leads = leadRows[0]
     const salonBase = salonRaw ?? {
       day,
       revenue: 0,
@@ -82,6 +92,7 @@ export async function GET(req: NextRequest) {
         whatsapp_sem_resposta: leads.whatsapp_novos,
       },
       overdue_total: playbook.reduce((s, a) => s + a.overdue, 0),
+      reactivation,
       avec: {
         configured: isAvecConfigured(),
         last: avecLast,

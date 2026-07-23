@@ -1,5 +1,6 @@
 import { getSql } from '@/lib/db'
 import { enrichServices } from '@/lib/recommendations'
+import { enqueueAftercare } from '@/lib/whatsapp/aftercare'
 
 export const SERVICE_CATEGORIES = ['corte', 'tratamento', 'coloracao', 'bem_estar', 'produto', 'outro'] as const
 export type ServiceCategory = (typeof SERVICE_CATEGORIES)[number]
@@ -156,7 +157,12 @@ export async function markServiceDone(
     where id = ${serviceId}
     returning *
   `) as ClientService[]
-  return rows[0] ?? null
+  const service = rows[0] ?? null
+  if (service) {
+    // WhatsApp pós-visita (2h) — nunca falha a conclusão se a fila falhar.
+    await enqueueAftercare(service).catch(() => undefined)
+  }
+  return service
 }
 
 /** Agenda serviço. Não grava last_price (preço de visita feita = só markServiceDone). */
@@ -292,4 +298,36 @@ export async function listUpcomingSchedules(days = 7, limit = 20): Promise<Sched
     order by cs.scheduled_at asc
     limit ${limit}
   `) as ScheduledServiceRow[]
+}
+
+/** Pipeline do dia: agendados ainda abertos + concluídos (last_done_at no dia). */
+export async function listTodayPipeline(day: string): Promise<{
+  scheduled: ScheduledServiceRow[]
+  completed: ScheduledServiceRow[]
+}> {
+  const sql = getSql()
+  const [scheduled, completed] = await Promise.all([
+    sql`
+      select cs.*, c.name as contact_name
+      from client_services cs
+      join contacts c on c.id = cs.contact_id
+      where cs.active = true
+        and cs.scheduled_at is not null
+        and (cs.scheduled_at at time zone 'America/Sao_Paulo')::date = ${day}::date
+      order by cs.scheduled_at asc
+    `,
+    sql`
+      select cs.*, c.name as contact_name
+      from client_services cs
+      join contacts c on c.id = cs.contact_id
+      where cs.active = true
+        and cs.last_done_at is not null
+        and (cs.last_done_at at time zone 'America/Sao_Paulo')::date = ${day}::date
+      order by cs.last_done_at asc
+    `,
+  ])
+  return {
+    scheduled: scheduled as ScheduledServiceRow[],
+    completed: completed as ScheduledServiceRow[],
+  }
 }

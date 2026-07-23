@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 const sqlMock = vi.fn()
+const getPaymentMixRange = vi.fn()
 
 vi.mock('@/lib/db', () => ({
   getSql: () => sqlMock,
@@ -19,9 +20,29 @@ vi.mock('@/lib/fiscal-split', () => ({
   }),
 }))
 
+vi.mock('@/lib/salon/p2-metrics', () => ({
+  getPaymentMixRange: (...args: unknown[]) => getPaymentMixRange(...args),
+}))
+
+function mockBucketSql(opts: {
+  revenue: string
+  expenses: string
+  attended?: number
+  daily?: unknown[]
+  cmv?: number
+}) {
+  sqlMock
+    .mockResolvedValueOnce([{ revenue: opts.revenue }])
+    .mockResolvedValueOnce([{ total: opts.expenses }])
+    .mockResolvedValueOnce([{ attended: opts.attended ?? 0 }])
+    .mockResolvedValueOnce(opts.daily ?? [])
+    .mockResolvedValueOnce([{ cmv: opts.cmv ?? 0 }])
+}
+
 describe('finance', () => {
   beforeEach(() => {
     sqlMock.mockReset()
+    getPaymentMixRange.mockReset().mockResolvedValue([])
   })
 
   describe('createCategory', () => {
@@ -54,7 +75,7 @@ describe('finance', () => {
     it('rejeita descrição vazia', async () => {
       const { createExpense } = await import('@/lib/finance')
       await expect(createExpense({ ...baseInput, description: '   ' })).rejects.toThrow(
-        'Descrição é obrigatória'
+        'Descrição é obrigatória',
       )
       expect(sqlMock).not.toHaveBeenCalled()
     })
@@ -62,16 +83,25 @@ describe('finance', () => {
     it('rejeita valor zero ou negativo', async () => {
       const { createExpense } = await import('@/lib/finance')
       await expect(createExpense({ ...baseInput, amount: 0 })).rejects.toThrow(
-        'Valor precisa ser maior que zero'
+        'Valor precisa ser maior que zero',
       )
       await expect(createExpense({ ...baseInput, amount: -10 })).rejects.toThrow(
-        'Valor precisa ser maior que zero'
+        'Valor precisa ser maior que zero',
       )
       expect(sqlMock).not.toHaveBeenCalled()
     })
 
     it('insere despesa válida', async () => {
-      const created = { id: 'e1', category_id: 'c1', description: 'Compra de produtos', amount: 150, expense_date: '2026-07-01', notes: null, receipt_url: null, created_at: 'now' }
+      const created = {
+        id: 'e1',
+        category_id: 'c1',
+        description: 'Compra de produtos',
+        amount: 150,
+        expense_date: '2026-07-01',
+        notes: null,
+        receipt_url: null,
+        created_at: 'now',
+      }
       sqlMock.mockResolvedValueOnce([created])
 
       const { createExpense } = await import('@/lib/finance')
@@ -82,17 +112,14 @@ describe('finance', () => {
   })
 
   describe('computeFinanceKpis', () => {
-    it('calcula margem bruta e resultado do mês corrente e anterior', async () => {
-      // current: revenue, expenses, curve, payment_mix; previous: idem
-      sqlMock
-        .mockResolvedValueOnce([{ revenue: '10000' }])
-        .mockResolvedValueOnce([{ total: '4000' }])
-        .mockResolvedValueOnce([{ day: '2026-07-01', revenue: 10000 }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ revenue: '8000' }])
-        .mockResolvedValueOnce([{ total: '2000' }])
-        .mockResolvedValueOnce([{ day: '2026-06-01', revenue: 8000 }])
-        .mockResolvedValueOnce([])
+    it('calcula margem, fluxo e CMV (sem métricas comerciais)', async () => {
+      mockBucketSql({
+        revenue: '10000',
+        expenses: '4000',
+        attended: 50,
+        cmv: 500,
+      })
+      mockBucketSql({ revenue: '8000', expenses: '2000', attended: 40 })
 
       const { computeFinanceKpis } = await import('@/lib/finance')
       const result = await computeFinanceKpis({ month: '2026-07' })
@@ -102,40 +129,28 @@ describe('finance', () => {
       expect(result.current.expenses).toBe(4000)
       expect(result.current.gross_margin).toBe(60)
       expect(result.current.cash_flow).toBe(6000)
-      expect(result.current.revenue_curve).toEqual([{ day: '2026-07-01', revenue: 10000 }])
-
+      expect(result.current.ticket_avg).toBe(200)
+      expect(result.current.cmv).toBe(500)
+      expect(result.current.margin_after_cmv).toBe(55)
       expect(result.previous.month).toBe('2026-06')
       expect(result.previous.gross_margin).toBe(75)
     })
 
     it('retorna margem null quando não há receita sincronizada da Avec ainda', async () => {
-      sqlMock
-        .mockResolvedValueOnce([{ revenue: '0' }])
-        .mockResolvedValueOnce([{ total: '500' }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ revenue: '0' }])
-        .mockResolvedValueOnce([{ total: '0' }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
+      mockBucketSql({ revenue: '0', expenses: '500' })
+      mockBucketSql({ revenue: '0', expenses: '0' })
 
       const { computeFinanceKpis } = await import('@/lib/finance')
       const result = await computeFinanceKpis({ month: '2026-07' })
 
       expect(result.current.gross_margin).toBeNull()
+      expect(result.current.margin_after_cmv).toBeNull()
       expect(result.current.cash_flow).toBe(-500)
     })
 
     it('vira o ano corretamente ao calcular o mês anterior a janeiro', async () => {
-      sqlMock
-        .mockResolvedValueOnce([{ revenue: '1000' }])
-        .mockResolvedValueOnce([{ total: '100' }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ revenue: '900' }])
-        .mockResolvedValueOnce([{ total: '90' }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
+      mockBucketSql({ revenue: '1000', expenses: '100' })
+      mockBucketSql({ revenue: '900', expenses: '90' })
 
       const { computeFinanceKpis } = await import('@/lib/finance')
       const result = await computeFinanceKpis({ month: '2026-01' })
@@ -143,19 +158,13 @@ describe('finance', () => {
       expect(result.previous.month).toBe('2025-12')
     })
 
-    it('agrega payment_mix por método somando os dias do período', async () => {
-      sqlMock
-        .mockResolvedValueOnce([{ revenue: '1000' }])
-        .mockResolvedValueOnce([{ total: '0' }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([
-          { payment_mix: [{ method: 'Pix', amount: 300, share: 0 }, { method: 'Cartão', amount: 100, share: 0 }] },
-          { payment_mix: [{ method: 'Pix', amount: 200, share: 0 }] },
-        ])
-        .mockResolvedValueOnce([{ revenue: '0' }])
-        .mockResolvedValueOnce([{ total: '0' }])
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
+    it('usa payment_mix agregado do helper 0081', async () => {
+      mockBucketSql({ revenue: '1000', expenses: '0' })
+      mockBucketSql({ revenue: '0', expenses: '0' })
+      getPaymentMixRange.mockResolvedValue([
+        { method: 'Pix', amount: 500, share: 83.3 },
+        { method: 'Cartão', amount: 100, share: 16.7 },
+      ])
 
       const { computeFinanceKpis } = await import('@/lib/finance')
       const result = await computeFinanceKpis({ month: '2026-07' })

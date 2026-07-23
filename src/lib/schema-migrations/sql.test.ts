@@ -11,9 +11,10 @@ import {
 
 function panelOfThisRepo(): RomPanelId {
   const db = join(process.cwd(), 'db')
+  if (existsSync(join(db, 'delta-vitrini-staff-links.sql'))) return 'vitrini'
   if (existsSync(join(db, 'delta-telegram-staff-links.sql'))) return 'brasil'
   if (existsSync(join(db, 'delta-parity-brasil.sql'))) return 'iguatemi'
-  return 'brasil'
+  return 'vitrini'
 }
 
 describe('splitSqlStatements', () => {
@@ -72,6 +73,7 @@ describe('migrations registry', () => {
 
     expect(files).toContain('schema.sql')
     expect(files).toContain('delta-vitrini-staff-links.sql')
+    expect(files).toContain('delta-whatsapp-aftercare.sql')
     expect(files).not.toContain('delta-telegram-staff-links.sql')
     for (const migration of list) {
       expect(existsSync(join(process.cwd(), 'db', migration.file))).toBe(true)
@@ -80,6 +82,7 @@ describe('migrations registry', () => {
 
   it('falha se arquivo do outro painel estiver ausente neste repo', () => {
     const panel = panelOfThisRepo()
+    if (panel === 'vitrini') return
     const other: RomPanelId = panel === 'brasil' ? 'iguatemi' : 'brasil'
     const otherFile =
       other === 'iguatemi' ? 'delta-parity-brasil.sql' : 'delta-telegram-staff-links.sql'

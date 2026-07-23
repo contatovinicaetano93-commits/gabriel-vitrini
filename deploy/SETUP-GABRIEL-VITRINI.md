@@ -9,7 +9,7 @@ Instância isolada, com repositório, projeto Vercel, banco Neon e credenciais p
 - [ ] Profissionais e IDs Avec para o relatório de diretoria
 - [ ] `AVEC_UNIT_ID` e token da unidade
 - [ ] Usuários e senhas de admin, equipe, financeiro e estoque
-- [ ] Número/instância WhatsApp e bots Telegram
+- [ ] Conta WhatsApp Cloud API (Meta) e bots Telegram
 - [ ] Destinatário e remetente do relatório de diretoria
 
 ## 2. Neon exclusivo
@@ -51,7 +51,10 @@ O boot executa migrations pendentes por padrão. Não configure
 
 ## 5. Integrações
 
-- WhatsApp: `https://SEU-DOMINIO/api/webhooks/whatsapp`
+- WhatsApp Cloud API (Meta): `https://SEU-DOMINIO/api/webhooks/whatsapp`
+  - Env: `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`
+  - Meta → Webhook callback URL + verify token; assina `messages`
+  - Aftercare fora de 24h: `WHATSAPP_AFTERCARE_TEMPLATE` (template aprovado)
 - Telegram: `https://SEU-DOMINIO/api/webhooks/telegram`
 - Avec: `https://SEU-DOMINIO/api/webhooks/avec`
 

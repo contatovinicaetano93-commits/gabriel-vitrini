@@ -4,12 +4,13 @@ import { isTelegramChatAllowed, verifyTelegramWebhook, verifyWhatsAppWebhook } f
 
 function mockReq(headers: Record<string, string> = {}) {
   const normalized = Object.fromEntries(
-    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])
+    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
   )
   return {
     headers: {
       get: (name: string) => normalized[name.toLowerCase()] ?? null,
     },
+    nextUrl: { searchParams: new URLSearchParams() },
   } as unknown as NextRequest
 }
 
@@ -18,19 +19,26 @@ describe('webhook auth', () => {
 
   beforeEach(() => {
     process.env = { ...env, NODE_ENV: 'production' }
+    delete process.env.WHATSAPP_WEBHOOK_SECRET
+    delete process.env.WHATSAPP_APP_SECRET
   })
 
   afterEach(() => {
     process.env = env
   })
 
-  it('bloqueia WhatsApp em produção sem secret configurado', () => {
-    delete process.env.WHATSAPP_WEBHOOK_SECRET
+  it('bloqueia WhatsApp em produção sem app secret nem webhook secret', () => {
     const result = verifyWhatsAppWebhook(mockReq())
     expect(result.ok).toBe(false)
   })
 
-  it('aceita WhatsApp com secret correto', () => {
+  it('libera verificação por header quando App Secret cuida da assinatura na route', () => {
+    process.env.WHATSAPP_APP_SECRET = 'meta-app-secret'
+    const result = verifyWhatsAppWebhook(mockReq())
+    expect(result.ok).toBe(true)
+  })
+
+  it('aceita WhatsApp com secret de header correto', () => {
     process.env.WHATSAPP_WEBHOOK_SECRET = 'abc'
     const result = verifyWhatsAppWebhook(mockReq({ 'x-webhook-secret': 'abc' }))
     expect(result.ok).toBe(true)

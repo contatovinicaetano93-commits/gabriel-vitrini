@@ -66,7 +66,14 @@ interface HealthStatus {
     webhook_secret?: boolean
     webhook_url?: string
   }
-  whatsapp: { configured: boolean }
+  whatsapp: {
+    configured: boolean
+    provider?: string
+    verify_token?: boolean
+    app_secret?: boolean
+    webhook_secret?: boolean
+    aftercare_template?: boolean
+  }
   telegram: { configured: boolean; webhook_secret: boolean }
   cron: { configured: boolean }
   webhooks?: { avec_secret?: boolean }
@@ -92,7 +99,7 @@ export default function AdminPage() {
   const [syncing, setSyncing] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [seedMsg, setSeedMsg] = useState<string | null>(null)
-  const [seedPreset] = useState<RomSeedPreset>(brand.panel)
+  const [seedPreset, setSeedPreset] = useState<RomSeedPreset>(brand.panel)
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
   const [connMsg, setConnMsg] = useState<string | null>(null)
 
@@ -271,7 +278,23 @@ export default function AdminPage() {
                 ok={Boolean(health.avec.webhook_secret ?? health.webhooks?.avec_secret)}
                 hint={health.avec.webhook_url ?? '/api/webhooks/avec'}
               />
-              <HealthRow label="WhatsApp (Evolution)" ok={health.whatsapp.configured} />
+              <HealthRow
+                label="WhatsApp Cloud API"
+                ok={health.whatsapp.configured}
+                hint={
+                  health.whatsapp.configured
+                    ? [
+                        health.whatsapp.provider || 'whatsapp_cloud',
+                        health.whatsapp.app_secret || health.whatsapp.webhook_secret
+                          ? 'assinatura ok'
+                          : 'sem app secret',
+                        health.whatsapp.aftercare_template ? 'aftercare template' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : 'WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID'
+                }
+              />
               <HealthRow label="Telegram bot" ok={health.telegram.configured} />
               <HealthRow label="CRON_SECRET (backup)" ok={health.cron.configured} />
               <HealthRow
@@ -295,10 +318,12 @@ export default function AdminPage() {
                   <span className="text-xs text-muted">Preset do seed</span>
                   <select
                     value={seedPreset}
-                    disabled
+                    onChange={(e) => setSeedPreset(e.target.value as RomSeedPreset)}
                     className="w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm outline-none focus:border-gold"
                   >
-                    <option value={brand.panel}>{brand.displayName}</option>
+                    <option value="vitrini">{getBrand('vitrini').displayName}</option>
+                    <option value="brasil">{getBrand('brasil').displayName}</option>
+                    <option value="iguatemi">{getBrand('iguatemi').displayName}</option>
                   </select>
                 </label>
               </div>
@@ -425,6 +450,7 @@ export default function AdminPage() {
 
         <SectionCard
           title="Contatos (urgência)"
+          storageKey="admin.section.contatos-urgencia.open"
           badge={<CountBadge value={String(contacts.length)} />}
           className="lg:col-span-2"
         >
@@ -483,7 +509,7 @@ export default function AdminPage() {
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{s.contact_name ?? 'Cliente'}</p>
-                    <p className="text-xs text-gold-strong">{s.name}</p>
+                    <p className="text-xs text-sky-700">{s.name}</p>
                   </div>
                   <span className="shrink-0 text-xs text-muted">{fmtIso(s.scheduled_at)}</span>
                 </Link>
