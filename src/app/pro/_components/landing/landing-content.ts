@@ -251,7 +251,7 @@ export const COMO_FUNCIONA_STEPS = [
 export const DUVIDAS = [
   {
     q: 'Quem vê meus dados?',
-    a: 'Só você. A agenda conecta no seu nome e o app mostra clientes, horários e ações do seu perfil.',
+    a: 'Só você no app do profissional. A agenda conecta no seu nome e o app mostra clientes, horários e ações do seu perfil. Detalhes em /pro/privacidade.',
   },
   {
     q: 'Qual a diferença entre Standard e Pro?',
@@ -276,6 +276,7 @@ export const CONTATO = {
   body: 'Dúvidas de onboarding, agenda ou plano — use o e-mail da sua conta ou o suporte do projeto.',
   points: [
     'Suporte de produto: pelo e-mail usado no cadastro',
+    'Privacidade / LGPD: /pro/privacidade',
     'Painel da unidade (equipe): acesse /login',
     'Cobrança: Stripe Customer Portal na aba Conectar',
   ],
