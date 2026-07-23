@@ -321,7 +321,19 @@ function ContatoBody() {
         {CONTATO.points.map((p) => (
           <li key={p} className="flex gap-2 text-sm font-medium">
             <Check className="mt-0.5 h-4 w-4 shrink-0 text-gold-strong" strokeWidth={2.5} />
-            {p}
+            {p.includes('/pro/privacidade') ? (
+              <span>
+                Privacidade / LGPD:{' '}
+                <a
+                  href="/pro/privacidade"
+                  className="font-bold text-gold-strong underline-offset-2 hover:underline"
+                >
+                  /pro/privacidade
+                </a>
+              </span>
+            ) : (
+              p
+            )}
           </li>
         ))}
       </ul>

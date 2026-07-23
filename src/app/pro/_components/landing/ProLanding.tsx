@@ -431,6 +431,13 @@ export function ProLanding() {
 
         <p className="mt-10 text-center text-xs font-medium text-muted">
           {brand.name} · Standard R$ 29,90 · Pro R$ 199,90
+          {' · '}
+          <Link
+            href="/pro/privacidade"
+            className="font-semibold text-gold-strong underline-offset-2 hover:underline"
+          >
+            Privacidade
+          </Link>
         </p>
       </main>
 
